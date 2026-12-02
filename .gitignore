@@ -1,0 +1,19 @@
+# dependencies
+node_modules/
+
+# pbiviz / webpack build caches
+.tmp/
+dist/
+webpack.statistics.prod.html
+
+# certs used by `pbiviz start` (web access)
+.certs/
+*.pfx
+*.pem
+*.key
+*.crt
+
+# env and logs
+.env
+.env.*
+*.log

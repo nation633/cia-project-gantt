@@ -1,0 +1,268 @@
+{
+  "privileges": [],
+  "dataRoles": [
+    {
+      "name": "task",
+      "displayName": "Task / Project Name",
+      "kind": "Grouping",
+      "requiredTypes": [
+        {
+          "text": true
+        }
+      ]
+    },
+    {
+      "name": "startDate",
+      "displayName": "Start Date / Date Received",
+      "kind": "Grouping"
+    },
+    {
+      "name": "endDate",
+      "displayName": "End Date / Business Deadline",
+      "kind": "Grouping"
+    },
+    {
+      "name": "status",
+      "displayName": "Status / Status_1",
+      "kind": "Grouping",
+      "requiredTypes": [
+        {
+          "text": true
+        }
+      ]
+    },
+    {
+      "name": "category",
+      "displayName": "Category / Team",
+      "kind": "Grouping",
+      "requiredTypes": [
+        {
+          "text": true
+        }
+      ]
+    },
+    {
+      "name": "owner",
+      "displayName": "Owner / Analyst Name",
+      "kind": "Grouping",
+      "requiredTypes": [
+        {
+          "text": true
+        }
+      ]
+    },
+    {
+      "name": "requestor",
+      "displayName": "Requestor",
+      "kind": "Grouping",
+      "requiredTypes": [
+        {
+          "text": true
+        }
+      ]
+    },
+    {
+      "name": "plannedReview",
+      "displayName": "Planned Internal Review Date",
+      "kind": "Grouping"
+    },
+    {
+      "name": "reviewCompleted",
+      "displayName": "Actual Internal Review Completion",
+      "kind": "Grouping"
+    },
+    {
+      "name": "taskCompleted",
+      "displayName": "Actual Task Completion Date",
+      "kind": "Grouping"
+    },
+    {
+      "name": "reviewId",
+      "displayName": "Internal Review Identifier / projectname",
+      "kind": "Grouping",
+      "requiredTypes": [
+        {
+          "text": true
+        }
+      ]
+    },
+    {
+      "name": "priority",
+      "displayName": "Priority Level",
+      "kind": "Grouping",
+      "requiredTypes": [
+        {
+          "text": true
+        }
+      ]
+    }
+  ],
+  "dataViewMappings": [
+    {
+      "conditions": [
+        {
+          "task": {
+            "min": 1,
+            "max": 1
+          },
+          "startDate": {
+            "min": 1,
+            "max": 1
+          },
+          "endDate": {
+            "min": 1,
+            "max": 1
+          },
+          "status": {
+            "min": 0,
+            "max": 1
+          },
+          "category": {
+            "min": 0,
+            "max": 1
+          },
+          "owner": {
+            "min": 0,
+            "max": 1
+          },
+          "requestor": {
+            "min": 0,
+            "max": 1
+          },
+          "plannedReview": {
+            "min": 0,
+            "max": 1
+          },
+          "reviewCompleted": {
+            "min": 0,
+            "max": 1
+          },
+          "taskCompleted": {
+            "min": 0,
+            "max": 1
+          },
+          "reviewId": {
+            "min": 0,
+            "max": 1
+          },
+          "priority": {
+            "min": 0,
+            "max": 1
+          }
+        }
+      ],
+      "table": {
+        "rows": {
+          "select": [
+            {
+              "for": {
+                "in": "task"
+              }
+            },
+            {
+              "for": {
+                "in": "startDate"
+              }
+            },
+            {
+              "for": {
+                "in": "endDate"
+              }
+            },
+            {
+              "for": {
+                "in": "status"
+              }
+            },
+            {
+              "for": {
+                "in": "category"
+              }
+            },
+            {
+              "for": {
+                "in": "owner"
+              }
+            },
+            {
+              "for": {
+                "in": "requestor"
+              }
+            },
+            {
+              "for": {
+                "in": "plannedReview"
+              }
+            },
+            {
+              "for": {
+                "in": "reviewCompleted"
+              }
+            },
+            {
+              "for": {
+                "in": "taskCompleted"
+              }
+            },
+            {
+              "for": {
+                "in": "reviewId"
+              }
+            },
+            {
+              "for": {
+                "in": "priority"
+              }
+            }
+          ]
+        },
+        "dataReductionAlgorithm": {
+          "window": {
+            "count": 10000
+          }
+        }
+      }
+    }
+  ],
+  "supportsHighlight": true,
+  "sorting": {
+    "default": {}
+  },
+  "objects": {
+    "general": {
+      "displayName": "General",
+      "properties": {
+        "showKpis": {
+          "displayName": "Show KPI cards",
+          "type": {
+            "bool": true
+          }
+        },
+        "showMilestoneLabels": {
+          "displayName": "Show milestone labels",
+          "type": {
+            "bool": true
+          }
+        },
+        "showPercentages": {
+          "displayName": "Show elapsed percentages",
+          "type": {
+            "bool": true
+          }
+        },
+        "rowHeight": {
+          "displayName": "Row height",
+          "type": {
+            "numeric": true
+          }
+        },
+        "barThickness": {
+          "displayName": "Bar thickness",
+          "type": {
+            "numeric": true
+          }
+        }
+      }
+    }
+  }
+}

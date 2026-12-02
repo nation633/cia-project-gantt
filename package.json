@@ -1,0 +1,20 @@
+{
+  "name": "cia-project-gantt",
+  "version": "1.0.0",
+  "description": "CIA Sales Request delivery overview Power BI custom Gantt visual",
+  "private": true,
+  "scripts": {
+    "start": "pbiviz start",
+    "package": "pbiviz package",
+    "test": "echo \"Add visual unit tests here\""
+  },
+  "dependencies": {
+    "powerbi-visuals-api": "^5.11.0"
+  },
+  "devDependencies": {
+    "@types/d3": "^7.4.3",
+    "@types/node": "^22.10.0",
+    "powerbi-visuals-tools": "^6.1.2",
+    "typescript": "^5.5.4"
+  }
+}
