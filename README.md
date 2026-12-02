@@ -5,9 +5,32 @@ A Power BI custom visual source project for the CIA Sales Request delivery overv
 
 ## Packaged visual
 
-A prebuilt `.pbiviz` for Power BI Desktop is attached to the [v1.0.1.0 release](https://github.com/nation633/cia-project-gantt/releases/tag/v1.0.1.0) and also kept in `packages/`. Import it with **Visualizations > ... > Import a visual from a file**.
+A prebuilt `.pbiviz` for Power BI Desktop is attached to the [v1.1.0.0 release](https://github.com/nation633/cia-project-gantt/releases/tag/v1.1.0.0) and also kept in `packages/`. Import it with **Visualizations > ... > Import a visual from a file**.
 
-## Field wells (v1.0.1.0)
+## Format pane (v1.1.0.0)
+
+Every text size has a minimum of 10 (the format pane rejects smaller values and the visual clamps them). The default font is Calibri 10.
+
+| Card | What you can set |
+|---|---|
+| Date range filter | Show/hide the filter bar, default range (All dates, Past 3 months, Past 6 months, Custom), custom start/end, zoom the timeline to the range, show the Team/Analyst/Status filters, show the "As of" date, font, colours |
+| Columns | Grid width (auto = sum of column widths, or a fixed total that scales the columns), drag-to-resize on/off, truncate or word-wrap long task names, cell padding. Per column (Task, Owner, Status, Days left, Requestor, Priority, Start, Deadline): show, width in px, order, header text and alignment |
+| Layout | Row height, bar height, group row height, outer padding, minimum timeline width, bar corner radius |
+| Grid, rows & background | Column header font/colours, row font/colours, banding, row lines, group rows (on/off, font, colours), visual and grid backgrounds, divider and outer border |
+| Status colours | One colour per status (In Progress, Testing, Overdue, Completed, Parking Lot, Terminated, other), **Bar colour (fx)** for conditional formatting, remaining-time tint and status pill opacity |
+| Milestones & markers | Deadline, planned review, review completed, task completed and overdue extension (show + colour each), marker size, marker labels and their font |
+| Timeline | Month and week label formats, axis font/colours, header background, padding, today line (show, colour, TODAY label), month/week gridlines and colours |
+| Data labels | Show, content (elapsed %, days left, duration, dates, end date, task name, status), position, colours, font |
+| KPI cards | Show, label font, value size, colours |
+| Legend | Show, top or bottom, font, colour |
+
+Drag a column border in the visual's header to resize it. The new width is saved in the report and also appears in the format pane.
+
+## Date range filter
+
+The filter bar at the top keeps tasks whose **Start..End overlaps** the chosen range: *All dates*, *Past 3 months* or *Past 6 months* (today minus 3/6 months to today), or a custom From/To range. Typing a date switches to *Custom range*. The selection is saved in the report, and the timeline zooms to the range unless you turn that off.
+
+## Field wells
 
 Every well accepts **either a column or a DAX measure** (kind `GroupingOrMeasure`) and takes one field. There are no data-type restrictions, so numeric IDs and text-returning measures work too.
 
@@ -30,12 +53,13 @@ Date wells accept a date column (choose the plain date field, not *Date Hierarch
 
 ## Changelog
 
+- **1.1.0.0**: full format pane (formatting model) for colours, fonts (min 10, default Calibri), column widths/order/visibility, layout, timeline, markers, data labels, KPI cards and legend. Drag-to-resize columns. In-visual date range filter (All / Past 3 months / Past 6 months / Custom) that is saved in the report. Removed the in-visual title and subtitle. Ported robust date parsing, date-hierarchy handling and diagnostics.
 - **1.0.1.0**: fixed the field wells so columns and DAX measures can be added (roles were `Grouping` only, with text-only type restrictions). Dates are parsed from dates, text, numbers and measures. The 7 lint errors (`innerHTML`) are gone. Added `test/` local harness.
 - **1.0.0.0**: first release.
 
 ## Local test harness
 
-After `pbiviz package`, run `PUPPETEER=<path to puppeteer-core> node test/run-harness.mjs` to render the bundle with column-based and measure-based table data views in headless Chrome.
+After `pbiviz package`, run `PUPPETEER=<path to puppeteer-core> node test/run-harness.mjs` to render the bundle with column-based and measure-based table data views in headless Chrome. Pass a folder as the first argument to save screenshots (see `docs/screenshots/`).
 
 ## Included in this first build
 

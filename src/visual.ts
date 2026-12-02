@@ -1,300 +1,814 @@
+/*
+ *  CIA Project Gantt - Power BI custom visual.
+ *  Grid (configurable columns) + timeline, date range filter bar, KPI cards and legend.
+ *  Only safe DOM APIs are used (createElement / textContent); no innerHTML.
+ */
 "use strict";
 
 import powerbi from "powerbi-visuals-api";
+import { FormattingSettingsService } from "powerbi-visuals-utils-formattingmodel";
 import "../style/visual.less";
+
+import { readRows, setDateLocale, toDate, TaskRow, DAY_MS } from "./data";
+import { VisualSettings, COLUMN_KEYS, ColumnKey, FontSpec, fontSpec, MIN_FONT, DEFAULT_FONT_CSS } from "./settings";
+
 import IVisual = powerbi.extensibility.visual.IVisual;
 import VisualConstructorOptions = powerbi.extensibility.visual.VisualConstructorOptions;
 import VisualUpdateOptions = powerbi.extensibility.visual.VisualUpdateOptions;
 import IVisualHost = powerbi.extensibility.visual.IVisualHost;
 import ISelectionManager = powerbi.extensibility.ISelectionManager;
-import DataView = powerbi.DataView;
-import DataViewTable = powerbi.DataViewTable;
 import ISelectionId = powerbi.visuals.ISelectionId;
+import DataView = powerbi.DataView;
 
-interface TaskRow {
-    task: string; start: Date; end: Date; status: string; category: string;
-    owner: string; requestor: string; plannedReview?: Date; reviewCompleted?: Date;
-    taskCompleted?: Date; reviewId: string; priority: string; selectionId?: ISelectionId;
-}
+export { coerceDate } from "./data";
 
-const COLORS: Record<string, string> = {
-    "IN PROGRESS": "#299C96", "TESTING": "#3978C6", "OVERDUE": "#D65B60",
-    "COMPLETED": "#426B5B", "PARKING LOT": "#D6A52A", "TERMINATED": "#8B5960"
-};
 const NS = "http://www.w3.org/2000/svg";
+type StatusKey = "IN PROGRESS" | "TESTING" | "OVERDUE" | "COMPLETED" | "PARKING LOT" | "TERMINATED";
+type RangeMode = "all" | "past3" | "past6" | "custom";
+interface RangeState { mode: RangeMode; start: string; end: string; }
+interface Column { key: ColumnKey; header: string; width: number; align: string; }
+interface BodyRow { kind: "group" | "task"; label?: string; count?: number; row?: TaskRow; h: number; lines?: string[]; }
 
-/**
- * Convert whatever Power BI hands us for a date role into a Date.
- * Columns usually arrive as Date objects, but DAX measures (and text/number columns) can arrive
- * as ISO text, yyyymmdd, epoch milliseconds/seconds or Excel serial numbers.
- */
-export function coerceDate(v: unknown): Date | undefined {
-    if (v === null || v === undefined || v === "") return undefined;
-    if (v instanceof Date) return isNaN(v.getTime()) ? undefined : v;
-    let n: number | undefined;
-    if (typeof v === "number") n = v;
-    else if (typeof v === "string") {
-        const t = v.trim();
-        if (!t) return undefined;
-        if (/^-?\d+(\.\d+)?$/.test(t)) n = Number(t);
-        else { const d = new Date(t); return isNaN(d.getTime()) ? undefined : d; }
-    } else if (typeof v === "boolean") return undefined;
-    else { const d = new Date(v as any); return isNaN(d.getTime()) ? undefined : d; }
-    if (n === undefined || !isFinite(n)) return undefined;
-    if (n >= 19000101 && n <= 29991231 && Number.isInteger(n)) {           // yyyymmdd
-        const d = new Date(Math.floor(n / 10000), Math.floor((n % 10000) / 100) - 1, n % 100);
-        return isNaN(d.getTime()) ? undefined : d;
+function pad2(n: number): string { return n < 10 ? "0" + n : String(n); }
+function isoDate(d: Date): string { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+function startOfDay(d: Date): Date { const x = new Date(d.getTime()); x.setHours(0, 0, 0, 0); return x; }
+function addMonths(d: Date, n: number): Date { const x = new Date(d.getTime()); const day = x.getDate(); x.setDate(1); x.setMonth(x.getMonth() + n); const last = new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate(); x.setDate(Math.min(day, last)); return x; }
+function isoWeek(d: Date): number {
+    const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const day = t.getUTCDay() || 7;
+    t.setUTCDate(t.getUTCDate() + 4 - day);
+    const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+    return Math.ceil(((t.getTime() - y0.getTime()) / DAY_MS + 1) / 7);
+}
+function cssFont(f: FontSpec): string { return `${f.italic ? "italic " : ""}${f.bold ? "700 " : "400 "}${f.size}px ${f.family}`; }
+function colorOf(c: { value: { value: string } }, fallback: string): string { return c && c.value && c.value.value ? c.value.value : fallback; }
+
+/** Computes the [from, to] window for a range state. Undefined ends are open. */
+export function rangeWindow(state: RangeState, today: Date = new Date()): { from?: Date; to?: Date } {
+    const t0 = startOfDay(today);
+    const eod = new Date(t0.getTime() + DAY_MS - 1);
+    if (state.mode === "past3") return { from: addMonths(t0, -3), to: eod };
+    if (state.mode === "past6") return { from: addMonths(t0, -6), to: eod };
+    if (state.mode === "custom") {
+        const from = state.start ? toDate(state.start) : undefined;
+        const toRaw = state.end ? toDate(state.end) : undefined;
+        const to = toRaw ? new Date(startOfDay(toRaw).getTime() + DAY_MS - 1) : undefined;
+        if (from && to && from.getTime() > to.getTime()) return { from: startOfDay(toRaw), to: new Date(from.getTime() + DAY_MS - 1) };
+        return { from: from ? startOfDay(from) : undefined, to };
     }
-    if (n >= 1e11) return new Date(n);                                      // epoch milliseconds
-    if (n >= 1e9) return new Date(n * 1000);                                // epoch seconds
-    if (n >= 20000 && n <= 80000) return new Date(Math.round((n - 25569) * 86400000) + new Date().getTimezoneOffset() * 60000); // Excel / DAX serial
-    return undefined;
+    return {};
+}
+/** A task is kept when its Start..End overlaps the window. */
+export function overlaps(r: { start: Date; end: Date }, w: { from?: Date; to?: Date }): boolean {
+    if (w.from && r.end.getTime() < w.from.getTime()) return false;
+    if (w.to && r.start.getTime() > w.to.getTime()) return false;
+    return true;
 }
 
 export class Visual implements IVisual {
     private host: IVisualHost;
     private selectionManager: ISelectionManager;
+    private formattingSettingsService: FormattingSettingsService;
+    private settings: VisualSettings = new VisualSettings();
     private root: HTMLDivElement;
-    private kpis: HTMLDivElement;
-    private controls: HTMLDivElement;
-    private scroll: HTMLDivElement;
-    private legend: HTMLDivElement;
+    private viewport: powerbi.IViewport = { width: 800, height: 500 };
+    private locale = "en-US";
     private rows: TaskRow[] = [];
-    private filteredRows: TaskRow[] = [];
-    private filters: Record<string, string> = { category: "All", owner: "All", status: "All" };
-    private showKpis = true;
-    private showLabels = true;
-    private showPercentages = true;
-    private rowHeight = 34;
-    private barThickness = 13;
+    private diagnostic: string | null = null;
+    private notes: string[] = [];
+    private hasData = false;
+    private fieldFilters: Record<string, string> = { category: "All", owner: "All", status: "All" };
+    private rangeOverride: RangeState | null = null;
+    private widthOverride: Partial<Record<ColumnKey, number>> = {};
+    private drag: { key: ColumnKey; startX: number; startWidth: number; scale: number } | null = null;
+    private dragFrame = 0;
     private selectedKeys = new Set<string>();
+    private bodyScroll = { left: 0, top: 0 };
+    private measureCtx: CanvasRenderingContext2D | null = null;
+    private measureCache = new Map<string, number>();
 
     constructor(options: VisualConstructorOptions) {
         this.host = options.host;
         this.selectionManager = this.host.createSelectionManager();
+        this.formattingSettingsService = new FormattingSettingsService();
         this.root = document.createElement("div");
         this.root.className = "cia-gantt";
-        const header = document.createElement("div");
-        header.className = "cia-header";
-        const titleWrap = document.createElement("div");
-        const title = document.createElement("div"); title.className = "cia-title"; title.textContent = "CIA Sales Request | Delivery Overview";
-        const subtitle = document.createElement("div"); subtitle.className = "cia-subtitle"; subtitle.textContent = "Schedules, SLA deadlines and task status";
-        titleWrap.append(title, subtitle);
-        const dateEl = document.createElement("div"); dateEl.className = "cia-date";
-        header.append(titleWrap, dateEl);
-        this.kpis = document.createElement("div"); this.kpis.className = "cia-kpis";
-        this.controls = document.createElement("div"); this.controls.className = "cia-controls";
-        this.scroll = document.createElement("div"); this.scroll.className = "cia-scroll";
-        this.legend = document.createElement("div"); this.legend.className = "cia-legend";
-        this.root.append(header, this.kpis, this.controls, this.scroll, this.legend);
         options.element.appendChild(this.root);
+        this.root.addEventListener("contextmenu", (e: MouseEvent) => {
+            this.selectionManager.showContextMenu({}, { x: e.clientX, y: e.clientY });
+            e.preventDefault();
+        });
+        document.addEventListener("mousemove", (e: MouseEvent) => this.onDragMove(e));
+        document.addEventListener("mouseup", () => this.onDragEnd());
     }
 
     public update(options: VisualUpdateOptions): void {
-        const dv: DataView | undefined = options.dataViews && options.dataViews[0];
-        if (!dv || !dv.table || !dv.table.rows || !dv.table.columns) {
-            this.showEmpty("Add Task, Start Date and End Date (columns or measures) to the field wells to begin.");
-            return;
+        const events = this.host.eventService;
+        if (events) events.renderingStarted(options);
+        try {
+            const dv: DataView | undefined = options.dataViews && options.dataViews[0];
+            this.viewport = options.viewport || this.viewport;
+            this.locale = this.host.locale || "en-US";
+            setDateLocale(this.locale);
+            this.settings = this.formattingSettingsService.populateFormattingSettingsModel(VisualSettings, dv);
+            const persisted = this.persistedRange();
+            if (this.rangeOverride && this.sameRange(this.rangeOverride, persisted)) this.rangeOverride = null;
+            const res = readRows(dv, this.host);
+            this.rows = res.rows;
+            this.diagnostic = res.diagnostic;
+            this.notes = res.notes;
+            this.hasData = !!(dv && dv.table && dv.table.columns && dv.table.columns.length);
+            this.render();
+            if (events) events.renderingFinished(options);
+        } catch (e) {
+            if (events) events.renderingFailed(options, String(e));
+            this.renderMessage("The visual could not render: " + String(e));
         }
-        const bound = new Set<string>();
-        dv.table.columns.forEach(c => { if (c.roles) Object.keys(c.roles).forEach(r => { if (c.roles![r]) bound.add(r); }); });
-        const missing = [["task", "Task"], ["startDate", "Start Date"], ["endDate", "End Date"]].filter(([k]) => !bound.has(k)).map(([, n]) => n);
-        if (missing.length) { this.showEmpty("Add " + missing.join(", ") + " to the field wells to begin."); return; }
-        this.readSettings(dv);
-        this.rows = this.parseRows(dv.table);
-        if (!this.rows.length) { this.showEmpty("No valid tasks found. Check that Task, Start Date and End Date are populated."); return; }
-        const dateLabel = this.root.querySelector(".cia-date");
-        if (dateLabel) dateLabel.textContent = "As of " + new Date().toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
-        this.renderKpis();
-        this.renderControls();
-        this.applyFilters();
-        this.renderLegend();
     }
 
-    private readSettings(dv: DataView): void {
-        const g: any = dv.metadata && dv.metadata.objects && (dv.metadata.objects as any).general;
-        if (!g) return;
-        this.showKpis = g.showKpis !== false;
-        this.showLabels = g.showMilestoneLabels !== false;
-        this.showPercentages = g.showPercentages !== false;
-        this.rowHeight = Math.max(26, Math.min(52, Number(g.rowHeight) || 34));
-        this.barThickness = Math.max(7, Math.min(22, Number(g.barThickness) || 13));
+    public getFormattingModel(): powerbi.visuals.FormattingModel {
+        return this.formattingSettingsService.buildFormattingModel(this.settings);
     }
 
-    private parseRows(table: DataViewTable): TaskRow[] {
-        const indexes: Record<string, number> = {};
-        table.columns.forEach((c, i) => { if (c.roles) Object.keys(c.roles).forEach(r => { if (c.roles![r] && indexes[r] === undefined) indexes[r] = i; }); });
-        const val = (r: any[], role: string): any => indexes[role] === undefined ? null : r[indexes[role]];
-        const date = (v: any): Date | undefined => coerceDate(v);
-        const text = (v: any, fallback = ""): string => v === null || v === undefined || v === "" ? fallback : String(v);
-        return table.rows.map((r, i) => {
-            const start = date(val(r, "startDate")); const end = date(val(r, "endDate"));
-            if (!start || !end) return null;
-            const row: TaskRow = {
-                task: text(val(r, "task"), "Untitled task"), start, end,
-                status: text(val(r, "status"), "In Progress"), category: text(val(r, "category"), "Ungrouped"),
-                owner: text(val(r, "owner"), "—"), requestor: text(val(r, "requestor"), "—"),
-                plannedReview: date(val(r, "plannedReview")), reviewCompleted: date(val(r, "reviewCompleted")),
-                taskCompleted: date(val(r, "taskCompleted")), reviewId: text(val(r, "reviewId"), "Internal review"),
-                priority: text(val(r, "priority"), "")
-            };
-            try { row.selectionId = this.host.createSelectionIdBuilder().withTable(table, i).createSelectionId(); } catch (_) { /* selection is optional */ }
-            return row;
-        }).filter((x): x is TaskRow => x !== null);
+    /* ---------------- state helpers ---------------- */
+
+    private persistedRange(): RangeState {
+        const f = this.settings.dateFilter;
+        const mode = (f.rangeMode.value && f.rangeMode.value.value as RangeMode) || "all";
+        return { mode, start: (f.rangeStart.value || "").trim(), end: (f.rangeEnd.value || "").trim() };
+    }
+    private currentRange(): RangeState { return this.rangeOverride || this.persistedRange(); }
+    private sameRange(a: RangeState, b: RangeState): boolean { return a.mode === b.mode && a.start === b.start && a.end === b.end; }
+    private setRange(state: RangeState): void {
+        this.rangeOverride = state;
+        this.render();
+        this.host.persistProperties({ merge: [{ objectName: "dateFilter", selector: null, properties: { rangeMode: state.mode, rangeStart: state.start, rangeEnd: state.end } }] });
+    }
+
+    private font(f: Parameters<typeof fontSpec>[0]): FontSpec { return fontSpec(f); }
+    private measure(text: string, f: FontSpec): number {
+        const key = cssFont(f) + "|" + text;
+        const hit = this.measureCache.get(key);
+        if (hit !== undefined) return hit;
+        if (!this.measureCtx) { const c = document.createElement("canvas"); this.measureCtx = c.getContext("2d"); }
+        let w = text.length * f.size * 0.55;
+        if (this.measureCtx) { this.measureCtx.font = cssFont(f); w = this.measureCtx.measureText(text).width; }
+        if (this.measureCache.size > 20000) this.measureCache.clear();
+        this.measureCache.set(key, w);
+        return w;
+    }
+    private fit(text: string, maxW: number, f: FontSpec): string {
+        if (maxW <= 0) return "";
+        if (this.measure(text, f) <= maxW) return text;
+        let lo = 0, hi = text.length;
+        while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (this.measure(text.slice(0, mid) + "\u2026", f) <= maxW) lo = mid; else hi = mid - 1; }
+        return lo > 0 ? text.slice(0, lo) + "\u2026" : "";
+    }
+    private wrap(text: string, maxW: number, f: FontSpec, maxLines = 6): string[] {
+        const words = text.split(/\s+/).filter(Boolean);
+        const lines: string[] = [];
+        let cur = "";
+        for (const w of words) {
+            const next = cur ? cur + " " + w : w;
+            if (this.measure(next, f) <= maxW || !cur) { cur = next; } else { lines.push(cur); cur = w; }
+        }
+        if (cur) lines.push(cur);
+        const out = lines.map(l => this.fit(l, maxW, f));
+        if (out.length > maxLines) { const kept = out.slice(0, maxLines); kept[maxLines - 1] = this.fit(lines.slice(maxLines - 1).join(" "), maxW, f); return kept; }
+        return out.length ? out : [""];
     }
 
     private effectiveStatus(r: TaskRow): string {
         const s = r.status.trim().toUpperCase();
         if (s === "COMPLETED" || r.taskCompleted) return "COMPLETED";
         if (s === "TESTING") return "TESTING";
-        if (s === "IN PROGRESS" && new Date() > r.end) return "OVERDUE";
+        if ((s === "IN PROGRESS" || s === "OVERDUE") && new Date() > r.end) return "OVERDUE";
         return s;
     }
-
-    private renderKpis(): void {
-        this.kpis.style.display = this.showKpis ? "grid" : "none";
-        if (!this.showKpis) return;
-        const counts: Record<string, number> = { "IN PROGRESS": 0, "TESTING": 0, "OVERDUE": 0, "COMPLETED": 0 };
-        this.rows.forEach(r => { const s = this.effectiveStatus(r); if (counts[s] !== undefined) counts[s]++; });
-        const cards = [
-            ["In Progress", counts["IN PROGRESS"], "▤", "#299C96", "#E1F1ED"],
-            ["Testing", counts["TESTING"], "⚗", "#3978C6", "#E5EDF9"],
-            ["Overdue", counts["OVERDUE"], "⚠", "#C94D54", "#F9E7E7"],
-            ["Completed", counts["COMPLETED"], "✓", "#426B5B", "#E2EEE8"]
-        ];
-        this.clear(this.kpis);
-        cards.forEach(c => {
-            const card = document.createElement("div"); card.className = "cia-kpi";
-            const icon = document.createElement("div"); icon.className = "cia-kpi-icon"; icon.style.color = String(c[3]); icon.style.background = String(c[4]); icon.textContent = String(c[2]);
-            const body = document.createElement("div");
-            const label = document.createElement("div"); label.className = "cia-kpi-label"; label.textContent = String(c[0]);
-            const value = document.createElement("div"); value.className = "cia-kpi-value"; value.style.color = String(c[3]); value.textContent = String(c[1]);
-            body.append(label, value); card.append(icon, body); this.kpis.appendChild(card);
-        });
+    private statusColor(status: string): string {
+        const c = this.settings.statusColors;
+        const map: Record<StatusKey, string> = {
+            "IN PROGRESS": colorOf(c.inProgress, "#299C96"), "TESTING": colorOf(c.testing, "#3978C6"), "OVERDUE": colorOf(c.overdue, "#D65B60"),
+            "COMPLETED": colorOf(c.completed, "#426B5B"), "PARKING LOT": colorOf(c.parkingLot, "#D6A52A"), "TERMINATED": colorOf(c.terminated, "#8B5960")
+        };
+        return map[status as StatusKey] || colorOf(c.other, "#8A9690");
+    }
+    private barColor(r: TaskRow, status: string): string {
+        if (r.fxColor) return r.fxColor;
+        const c = this.settings.statusColors;
+        if (c.applyOverrideToAll.value) return colorOf(c.barOverride, this.statusColor(status));
+        return this.statusColor(status);
+    }
+    private fmt(d?: Date): string { return d ? d.toLocaleDateString(this.locale, { day: "2-digit", month: "short", year: "numeric" }) : "Not recorded"; }
+    private monthLabel(d: Date, pattern: string): string {
+        const short = d.toLocaleDateString(this.locale, { month: "short" });
+        if (pattern === "MMM yyyy") return d.toLocaleDateString(this.locale, { month: "short", year: "numeric" });
+        if (pattern === "MMM yy") return `${short} ${String(d.getFullYear()).slice(2)}`;
+        if (pattern === "MM/yyyy") return `${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+        return d.toLocaleDateString(this.locale, { month: "long", year: "numeric" });
+    }
+    private weekLabel(d: Date, pattern: string): string {
+        const short = d.toLocaleDateString(this.locale, { month: "short" });
+        switch (pattern) {
+            case "MMM d": return `${short} ${d.getDate()}`;
+            case "dd/MM": return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}`;
+            case "MM/dd": return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}`;
+            case "week": return "W" + isoWeek(d);
+            default: return `${d.getDate()} ${short}`;
+        }
     }
 
-    private renderControls(): void {
-        const defs: [string, string, (r: TaskRow) => string][] = [
-            ["category", "Team", r => r.category], ["owner", "Analyst", r => r.owner], ["status", "Status", r => this.effectiveStatus(r)]
-        ];
-        this.clear(this.controls);
-        defs.forEach(([key, label, getter]) => {
-            const select = document.createElement("select"); select.setAttribute("aria-label", label);
-            const values = Array.from(new Set(this.rows.map(getter))).sort();
-            const all = document.createElement("option"); all.value = "All"; all.textContent = `${label}: All`; select.appendChild(all);
-            values.forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = v; select.appendChild(o); });
-            select.value = this.filters[key] || "All";
-            select.addEventListener("change", () => { this.filters[key] = select.value; this.applyFilters(); });
-            this.controls.appendChild(select);
-        });
-        const reset = document.createElement("button"); reset.textContent = "Reset filters"; reset.style.cssText = "border:1px solid #d7e0dc;border-radius:5px;background:#fff;padding:4px 8px;font-size:10px;color:#42534d;cursor:pointer";
-        reset.addEventListener("click", () => { this.filters = { category: "All", owner: "All", status: "All" }; this.renderControls(); this.applyFilters(); });
-        this.controls.appendChild(reset);
+    /* ---------------- DOM helpers ---------------- */
+
+    private el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, parent?: HTMLElement, text?: string): HTMLElementTagNameMap[K] {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined) e.textContent = text;
+        if (parent) parent.appendChild(e);
+        return e;
+    }
+    private svgEl(tag: string, attrs: Record<string, string | number>, parent?: Element, text?: string): SVGElement {
+        const e = document.createElementNS(NS, tag);
+        Object.keys(attrs).forEach(k => e.setAttribute(k, String(attrs[k])));
+        if (text !== undefined) e.textContent = text;
+        if (parent) parent.appendChild(e);
+        return e;
+    }
+    private applyFont(e: HTMLElement, f: FontSpec, color?: string): void {
+        e.style.fontFamily = f.family; e.style.fontSize = f.size + "px";
+        e.style.fontWeight = f.bold ? "700" : "400"; e.style.fontStyle = f.italic ? "italic" : "normal";
+        if (color) e.style.color = color;
+    }
+    private svgFont(f: FontSpec, color: string): Record<string, string | number> {
+        return { "font-family": f.family, "font-size": f.size, "font-weight": f.bold ? 700 : 400, "font-style": f.italic ? "italic" : "normal", fill: color };
+    }
+    private clear(e: Element): void { while (e.firstChild) e.removeChild(e.firstChild); }
+
+    private renderMessage(message: string, notes: string[] = []): void {
+        this.clear(this.root);
+        this.root.style.background = colorOf(this.settings.grid.background, "#F7F9F8");
+        const box = this.el("div", "cia-empty", this.root);
+        box.style.fontFamily = DEFAULT_FONT_CSS;
+        box.style.fontSize = Math.max(MIN_FONT, 12) + "px";
+        this.el("div", "cia-empty-title", box, message);
+        notes.forEach(n => this.el("div", "cia-note", box, n));
     }
 
-    private applyFilters(): void {
-        this.filteredRows = this.rows.filter(r =>
-            (this.filters.category === "All" || r.category === this.filters.category) &&
-            (this.filters.owner === "All" || r.owner === this.filters.owner) &&
-            (this.filters.status === "All" || this.effectiveStatus(r) === this.filters.status)
-        );
-        this.renderTimeline();
+    /* ---------------- render ---------------- */
+
+    private render(): void {
+        const s = this.settings;
+        if (!this.hasData || this.diagnostic) {
+            this.renderMessage(this.diagnostic || "Add Task, Start Date and End Date to the field wells (a column or a DAX measure) to begin.", this.diagnostic ? this.notes : []);
+            return;
+        }
+        const keepScroll = this.root.querySelector(".cia-body") as HTMLDivElement | null;
+        if (keepScroll) this.bodyScroll = { left: keepScroll.scrollLeft, top: keepScroll.scrollTop };
+        this.clear(this.root);
+        const pad = Math.max(0, Number(s.layout.padding.value) || 0);
+        const root = this.root;
+        root.style.background = colorOf(s.grid.background, "#F7F9F8");
+        root.style.padding = pad + "px";
+        root.style.border = s.grid.showBorder.value ? "1px solid " + colorOf(s.grid.outerBorderColor, "#DCE5E0") : "none";
+        root.style.fontFamily = DEFAULT_FONT_CSS;
+
+        const range = this.currentRange();
+        const win = rangeWindow(range);
+        const inRange = this.rows.filter(r => overlaps(r, win));
+        const visible = inRange.filter(r =>
+            (this.fieldFilters.category === "All" || r.category === this.fieldFilters.category) &&
+            (this.fieldFilters.owner === "All" || r.owner === this.fieldFilters.owner) &&
+            (this.fieldFilters.status === "All" || this.effectiveStatus(r) === this.fieldFilters.status));
+
+        if (s.dateFilter.show.value) this.renderFilterBar(range, win);
+        const legendTop = s.legend.show.value && s.legend.position.value && s.legend.position.value.value === "top";
+        if (legendTop) this.renderLegend();
+        if (s.kpis.show.value) this.renderKpis(inRange);
+        const gridHost = this.el("div", "cia-grid", root);
+        if (s.legend.show.value && !legendTop) this.renderLegend();
+        if (this.notes.length) {
+            const n = this.el("div", "cia-note", root, this.notes.join(" "));
+            this.applyFont(n, { family: DEFAULT_FONT_CSS, size: MIN_FONT, bold: false, italic: false }, "#75847E");
+        }
+        if (!visible.length) {
+            const m = this.el("div", "cia-empty", gridHost, this.rows.length ? "No tasks overlap the selected date range / filters." : "No tasks.");
+            this.applyFont(m, this.font(s.grid.rowFont), "#75847E");
+            return;
+        }
+        this.renderTimeline(gridHost, visible, win, range.mode !== "all" && !!s.dateFilter.zoomToRange.value);
     }
 
-    private renderTimeline(): void {
-        this.clear(this.scroll);
-        if (!this.filteredRows.length) { this.showEmpty("No tasks match the selected filters."); return; }
-        const left = 365, minTimeline = 650, width = Math.max(minTimeline, this.scroll.clientWidth - left);
-        const allDates: Date[] = [];
-        this.filteredRows.forEach(r => [r.start, r.end, r.plannedReview, r.reviewCompleted, r.taskCompleted].forEach(d => { if (d) allDates.push(d); }));
-        allDates.push(new Date());
-        let min = Math.min(...allDates.map(d => d.getTime())); let max = Math.max(...allDates.map(d => d.getTime()));
-        const pad = Math.max(7 * 86400000, (max - min) * 0.06); min -= pad; max += pad;
-        const minDate = new Date(min); minDate.setDate(1); minDate.setHours(0,0,0,0);
-        const maxDate = new Date(max); maxDate.setDate(1); maxDate.setMonth(maxDate.getMonth()+1); maxDate.setHours(0,0,0,0);
-        min = minDate.getTime(); max = maxDate.getTime();
-        const x = (d: Date) => left + ((d.getTime() - min) / (max - min)) * width;
-        const groups: { name: string; rows: TaskRow[] }[] = [];
-        this.filteredRows.slice().sort((a,b) => a.category.localeCompare(b.category) || a.start.getTime()-b.start.getTime()).forEach(r => {
-            let g = groups.find(z => z.name === r.category); if (!g) { g = { name:r.category, rows:[] }; groups.push(g); } g.rows.push(r);
+    private renderFilterBar(range: RangeState, win: { from?: Date; to?: Date }): void {
+        const s = this.settings.dateFilter;
+        const f = this.font(s.font);
+        const color = colorOf(s.fontColor, "#42534D");
+        const border = colorOf(s.controlBorder, "#D7E0DC");
+        const bar = this.el("div", "cia-filterbar", this.root);
+        bar.style.background = colorOf(s.background, "#FFFFFF");
+        bar.style.borderColor = border;
+        this.applyFont(bar, f, color);
+        const style = (e: HTMLElement) => { this.applyFont(e, f, color); e.style.borderColor = border; e.style.minHeight = (f.size + 12) + "px"; };
+
+        const lbl = this.el("label", "cia-fb-label", bar, "Dates");
+        lbl.style.fontWeight = "700";
+        const sel = this.el("select", "cia-fb-control", bar);
+        sel.setAttribute("aria-label", "Date range");
+        style(sel);
+        [["all", "All dates"], ["past3", "Past 3 months"], ["past6", "Past 6 months"], ["custom", "Custom range"]].forEach(([v, t]) => {
+            const o = this.el("option", undefined, sel, t); o.value = v;
         });
-        const headerH = 52, groupH = 25, rowH = this.rowHeight;
-        const totalRows = groups.reduce((n,g)=>n+g.rows.length,0);
-        const height = headerH + groups.length*groupH + totalRows*rowH + 20;
-        const svg = document.createElementNS(NS,"svg"); svg.setAttribute("width", String(left+width)); svg.setAttribute("height", String(height)); svg.setAttribute("viewBox",`0 0 ${left+width} ${height}`); svg.classList.add("cia-svg");
-        const add = (tag:string, attrs:Record<string,string>, parent:Element=svg, content?:string) => { const el=document.createElementNS(NS,tag); Object.keys(attrs).forEach(k=>el.setAttribute(k,attrs[k])); if(content!==undefined) el.textContent=content; parent.appendChild(el); return el; };
-        add("rect",{x:"0",y:"0",width:String(left+width),height:String(height),fill:"#ffffff"});
-        add("rect",{x:"0",y:"0",width:String(left),height:String(height),fill:"#fbfcfb"});
-        add("text",{x:"14",y:"32",fill:"#52635c","font-size":"11","font-weight":"700"},svg,"Project / Task");
-        add("text",{x:"215",y:"32",fill:"#52635c","font-size":"10","font-weight":"700"},svg,"Owner");
-        add("text",{x:"285",y:"32",fill:"#52635c","font-size":"10","font-weight":"700"},svg,"Status");
-        add("text",{x:"335",y:"32",fill:"#52635c","font-size":"10","font-weight":"700"},svg,"Days");
-        const month = new Date(min); month.setDate(1);
-        while(month.getTime()<max){ const xx=x(month); add("line",{x1:String(xx),y1:"0",x2:String(xx),y2:String(height),stroke:"#e6ece8","stroke-width":"1"}); add("text",{x:String(xx+5),y:"17",fill:"#52635c","font-size":"10","font-weight":"700"},svg,month.toLocaleDateString(undefined,{month:"long",year:"numeric"})); const w=new Date(month); w.setDate(w.getDate()+7); while(w.getMonth()===month.getMonth() && w.getTime()<max){ const wx=x(w); add("line",{x1:String(wx),y1:"34",x2:String(wx),y2:String(height),stroke:"#f0f3f1","stroke-width":"1"}); add("text",{x:String(wx+3),y:"46",fill:"#84918b","font-size":"8"},svg,w.toLocaleDateString(undefined,{month:"short",day:"numeric"})); w.setDate(w.getDate()+7); } month.setMonth(month.getMonth()+1); }
-        add("line",{x1:String(left),y1:"0",x2:String(left),y2:String(height),stroke:"#dce5e0"});
-        const todayX=x(new Date()); add("line",{x1:String(todayX),y1:"0",x2:String(todayX),y2:String(height-8),stroke:"#547d70","stroke-width":"1.5","stroke-dasharray":"5 4"});
-        add("rect",{x:String(todayX-20),y:"1",width:"40",height:"17",rx:"4",fill:"#547d70"}); add("text",{x:String(todayX),y:"13",fill:"#fff","font-size":"8","font-weight":"700","text-anchor":"middle"},svg,"TODAY");
-        let y=headerH;
-        groups.forEach(g=>{
-            add("rect",{x:"0",y:String(y),width:String(left+width),height:String(groupH),fill:"#e8f1ed"});
-            add("text",{x:"13",y:String(y+17),fill:"#315b4d","font-size":"10","font-weight":"700"},svg,"▾  "+g.name);
-            y+=groupH;
-            g.rows.forEach(r=>{
-                const status=this.effectiveStatus(r); const color=COLORS[status]||"#8a9690"; const cy=y+rowH/2;
-                add("line",{x1:"0",y1:String(y+rowH),x2:String(left+width),y2:String(y+rowH),stroke:"#edf1ef"});
-                add("text",{x:"24",y:String(cy+3),fill:"#34463f","font-size":"9.5"},svg,this.truncate(r.task,31));
-                add("text",{x:"215",y:String(cy+3),fill:"#65736d","font-size":"9"},svg,this.truncate(r.owner,12));
-                const badgeW=Math.min(78,Math.max(48,status.length*5.3+12));
-                add("rect",{x:"278",y:String(cy-9),width:String(badgeW),height:"18",rx:"5",fill:color,opacity:"0.16"});
-                add("text",{x:String(278+badgeW/2),y:String(cy+3),fill:color,"font-size":"8","font-weight":"700","text-anchor":"middle"},svg,this.truncate(status,13));
-                const days=Math.ceil((r.end.getTime()-new Date().setHours(0,0,0,0))/86400000);
-                add("text",{x:"335",y:String(cy+3),fill:days<0?"#c94d54":"#65736d","font-size":"9"},svg,r.taskCompleted?"—":`${days}d`);
-                const sx=x(r.start), ex=x(r.end), bw=Math.max(4,ex-sx);
-                add("rect",{x:String(sx),y:String(cy-this.barThickness/2),width:String(bw),height:String(this.barThickness),rx:"3",fill:color,opacity:"0.24"});
-                const elapsed=Math.max(0,Math.min(1,(Date.now()-r.start.getTime())/Math.max(1,r.end.getTime()-r.start.getTime())));
-                add("rect",{x:String(sx),y:String(cy-this.barThickness/2),width:String(Math.max(0,bw*elapsed)),height:String(this.barThickness),rx:"3",fill:color});
-                if(this.showPercentages && bw>52){ add("text",{x:String(sx+Math.max(25,bw*elapsed/2)),y:String(cy+3),fill:"#ffffff","font-size":"8","font-weight":"700","text-anchor":"middle"},svg,`${Math.round(elapsed*100)}%`); }
-                // Business deadline diamond.
-                this.diamond(add,ex,cy,5,"#299C96","Deadline");
-                // Planned review diamond.
-                if(r.plannedReview){ const px=x(r.plannedReview); this.diamond(add,px,cy,5,"#D6A52A",`${r.reviewId} | Planned review ${this.fmt(r.plannedReview)}`); if(this.showLabels) add("text",{x:String(px+7),y:String(cy-7),fill:"#9b741c","font-size":"8"},svg,`IR ${this.fmt(r.plannedReview)}`); }
-                if(r.reviewCompleted){ const px=x(r.reviewCompleted); add("circle",{cx:String(px),cy:String(cy),r:"5",fill:"#3978C6",stroke:"#fff","stroke-width":"1.5"}); add("title",{},svg,`Review completed ${this.fmt(r.reviewCompleted)}`); if(this.showLabels) add("text",{x:String(px+7),y:String(cy+12),fill:"#3978C6","font-size":"8"},svg,`Reviewed ${this.fmt(r.reviewCompleted)}`); }
-                if(r.taskCompleted){ const px=x(r.taskCompleted); add("circle",{cx:String(px),cy:String(cy),r:"7",fill:"#426B5B",stroke:"#fff","stroke-width":"1.5"}); add("text",{x:String(px),y:String(cy+3),fill:"#fff","font-size":"9","font-weight":"700","text-anchor":"middle"},svg,"✓"); add("title",{},svg,`Task completed ${this.fmt(r.taskCompleted)}`); if(this.showLabels) add("text",{x:String(px+9),y:String(cy+3),fill:"#426B5B","font-size":"8"},svg,`Done ${this.fmt(r.taskCompleted)}`); }
-                if(status==="OVERDUE" && !r.taskCompleted && new Date()>r.end){ add("line",{x1:String(ex+3),y1:String(cy),x2:String(todayX),y2:String(cy),stroke:"#D65B60","stroke-width":"2","stroke-dasharray":"4 3"}); add("text",{x:String(Math.min(todayX,ex+15)),y:String(cy-8),fill:"#D65B60","font-size":"8"},svg,"⚠"); }
-                const hit=add("rect",{x:"0",y:String(y),width:String(left+width),height:String(rowH),fill:"transparent",cursor:"pointer"});
-                const title=add("title",{},hit,`${r.task}\nOwner: ${r.owner}\nRequestor: ${r.requestor}\nStatus: ${status}\nStart: ${this.fmt(r.start)}\nDeadline: ${this.fmt(r.end)}\nPlanned review: ${this.fmt(r.plannedReview)}\nReview completed: ${this.fmt(r.reviewCompleted)}\nTask completed: ${this.fmt(r.taskCompleted)}\nPriority: ${r.priority}`);
-                hit.addEventListener("click",(ev:MouseEvent)=>{ if(r.selectionId){ this.selectionManager.select(r.selectionId,ev.ctrlKey).then(ids=>{ this.selectedKeys=new Set(ids.map(id=>(id as powerbi.visuals.ISelectionId).getKey())); }); } });
-                y+=rowH;
+        sel.value = range.mode;
+        sel.addEventListener("change", () => {
+            const mode = sel.value as RangeMode;
+            if (mode === "custom") {
+                const w = rangeWindow(range);
+                this.setRange({ mode, start: range.start || (w.from ? isoDate(w.from) : ""), end: range.end || (w.to ? isoDate(w.to) : "") });
+            } else {
+                this.setRange({ mode, start: range.start, end: range.end });
+            }
+        });
+        const mkDate = (label: string, value: Date | undefined, which: "start" | "end") => {
+            this.el("span", "cia-fb-sep", bar, label);
+            const inp = this.el("input", "cia-fb-control cia-fb-date", bar);
+            inp.type = "date";
+            inp.setAttribute("aria-label", label + " date");
+            style(inp);
+            inp.value = value ? isoDate(value) : "";
+            inp.addEventListener("change", () => {
+                const cur = this.currentRange();
+                const w = rangeWindow(cur);
+                const next: RangeState = { mode: "custom", start: cur.mode === "custom" ? cur.start : (w.from ? isoDate(w.from) : ""), end: cur.mode === "custom" ? cur.end : (w.to ? isoDate(w.to) : "") };
+                next[which] = inp.value || "";
+                this.setRange(next);
             });
+        };
+        mkDate("From", win.from, "start");
+        mkDate("To", win.to, "end");
+
+        if (s.showFieldFilters.value) {
+            const defs: [string, string, (r: TaskRow) => string][] = [
+                ["category", "Team", r => r.category], ["owner", "Analyst", r => r.owner], ["status", "Status", r => this.effectiveStatus(r)]
+            ];
+            defs.forEach(([key, label, getter]) => {
+                const fsel = this.el("select", "cia-fb-control", bar);
+                fsel.setAttribute("aria-label", label);
+                style(fsel);
+                const all = this.el("option", undefined, fsel, `${label}: All`); all.value = "All";
+                Array.from(new Set(this.rows.map(getter))).sort().forEach(v => { const o = this.el("option", undefined, fsel, v); o.value = v; });
+                fsel.value = this.fieldFilters[key] || "All";
+                fsel.addEventListener("change", () => { this.fieldFilters[key] = fsel.value; this.render(); });
+            });
+        }
+        const reset = this.el("button", "cia-fb-control cia-fb-button", bar, "Reset");
+        style(reset);
+        reset.addEventListener("click", () => {
+            this.fieldFilters = { category: "All", owner: "All", status: "All" };
+            this.setRange({ mode: "all", start: "", end: "" });
         });
-        this.scroll.appendChild(svg);
+        if (s.showAsOf.value) {
+            const asOf = this.el("span", "cia-fb-asof", bar, "As of " + this.fmt(new Date()));
+            asOf.style.marginLeft = "auto";
+        }
     }
 
-    private diamond(add:(tag:string,attrs:Record<string,string>,parent?:Element,content?:string)=>Element,x:number,y:number,size:number,color:string,label:string):void {
-        const el=add("polygon",{points:`${x},${y-size} ${x+size},${y} ${x},${y+size} ${x-size},${y}`,fill:color,stroke:"#fff","stroke-width":"1"});
-        const title=document.createElementNS(NS,"title"); title.textContent=label; el.appendChild(title);
+    private renderKpis(rows: TaskRow[]): void {
+        const k = this.settings.kpis;
+        const lf = this.font(k.labelFont);
+        const vs = Math.max(MIN_FONT, Number(k.valueFontSize.value) || 18);
+        const box = this.el("div", "cia-kpis", this.root);
+        const counts: Record<string, number> = { "IN PROGRESS": 0, "TESTING": 0, "OVERDUE": 0, "COMPLETED": 0 };
+        rows.forEach(r => { const st = this.effectiveStatus(r); if (counts[st] !== undefined) counts[st]++; });
+        const cards: [string, string, string][] = [["In Progress", "IN PROGRESS", "\u25A4"], ["Testing", "TESTING", "\u2697"], ["Overdue", "OVERDUE", "\u26A0"], ["Completed", "COMPLETED", "\u2713"]];
+        cards.forEach(([label, key, glyph]) => {
+            const col = this.statusColor(key);
+            const card = this.el("div", "cia-kpi", box);
+            card.style.background = colorOf(k.background, "#FFFFFF");
+            card.style.borderColor = colorOf(k.borderColor, "#DCE7E2");
+            const icon = this.el("div", "cia-kpi-icon", card, glyph);
+            icon.style.color = col; icon.style.background = col + "22";
+            icon.style.fontSize = Math.max(MIN_FONT, Math.round(vs * 0.85)) + "px";
+            icon.style.width = icon.style.height = Math.round(vs * 1.5) + "px";
+            const body = this.el("div", undefined, card);
+            const l = this.el("div", "cia-kpi-label", body, label);
+            this.applyFont(l, lf, colorOf(k.labelColor, "#60716B"));
+            const v = this.el("div", "cia-kpi-value", body, String(counts[key]));
+            v.style.fontSize = vs + "px"; v.style.color = col; v.style.fontFamily = lf.family;
+        });
     }
 
     private renderLegend(): void {
-        this.clear(this.legend);
+        const s = this.settings;
+        const f = this.font(s.legend.font);
+        const legend = this.el("div", "cia-legend", this.root);
+        this.applyFont(legend, f, colorOf(s.legend.color, "#64736D"));
+        const m = s.markers;
         const items: [string, string, boolean][] = [
-            ["#299C96", "In Progress", true], ["#3978C6", "Testing", true], ["#D65B60", "Overdue", true], ["#426B5B", "Completed", true],
-            ["", "◆ Business deadline", false], ["#D6A52A", "◆ Planned review", false], ["#3978C6", "● Review completed", false],
-            ["#426B5B", "●✓ Task completed", false], ["", "┄ Overdue extension", false], ["", "Bar shading = elapsed schedule time", false]
+            [this.statusColor("IN PROGRESS"), "In Progress", true], [this.statusColor("TESTING"), "Testing", true],
+            [this.statusColor("OVERDUE"), "Overdue", true], [this.statusColor("COMPLETED"), "Completed", true]
         ];
+        if (m.showDeadline.value) items.push([colorOf(m.deadlineColor, "#299C96"), "\u25C6 Business deadline", false]);
+        if (m.showPlannedReview.value) items.push([colorOf(m.plannedReviewColor, "#D6A52A"), "\u25C6 Planned review", false]);
+        if (m.showReviewDone.value) items.push([colorOf(m.reviewDoneColor, "#3978C6"), "\u25CF Review completed", false]);
+        if (m.showTaskDone.value) items.push([colorOf(m.taskDoneColor, "#426B5B"), "\u25CF\u2713 Task completed", false]);
+        if (m.showOverdue.value) items.push([colorOf(m.overdueColor, "#D65B60"), "\u2504 Overdue extension", false]);
+        items.push(["", "Bar shading = elapsed schedule time", false]);
         items.forEach(([color, text, dot]) => {
-            const span = document.createElement("span");
-            if (dot) { const d = document.createElement("i"); d.className = "cia-dot"; d.style.background = color; span.appendChild(d); }
+            const span = this.el("span", undefined, legend);
+            if (dot) { const d = this.el("i", "cia-dot", span); d.style.background = color; d.style.width = d.style.height = Math.round(f.size * 0.8) + "px"; }
             else if (color) span.style.color = color;
-            span.appendChild(document.createTextNode(text)); this.legend.appendChild(span);
+            span.appendChild(document.createTextNode(text));
         });
     }
 
-    private clear(el: HTMLElement): void { while (el.firstChild) el.removeChild(el.firstChild); }
-    private showEmpty(message: string): void {
-        this.clear(this.scroll);
-        const d = document.createElement("div"); d.className = "cia-empty"; d.textContent = message; this.scroll.appendChild(d);
+    /** Visible, ordered columns with their drawn widths (fixed mode scales them to the total). */
+    private columns(): { cols: Column[]; scale: number } {
+        const c = this.settings.columns;
+        const list = COLUMN_KEYS.map((key, i) => ({ key, i, s: c.cols[key] }))
+            .filter(x => x.s.show.value)
+            // A column moved to position N goes before the column that sits at N by default.
+            .map(x => { const o = Number(x.s.order.value) || x.i + 1; return Object.assign(x, { sortKey: o * 10 + (o !== x.i + 1 ? 0 : 5) }); })
+            .sort((a, b) => a.sortKey - b.sortKey || a.i - b.i)
+            .map(x => ({
+                key: x.key,
+                header: x.s.header.value || "",
+                width: Math.max(20, this.widthOverride[x.key] !== undefined ? this.widthOverride[x.key] : (Number(x.s.width.value) || 80)),
+                align: (x.s.align.value && x.s.align.value.value as string) || "left"
+            }));
+        let scale = 1;
+        if (c.widthMode.value && c.widthMode.value.value === "fixed") {
+            const total = Math.max(0, Number(c.gridWidth.value) || 0);
+            const sum = list.reduce((n, x) => n + x.width, 0);
+            if (total === 0) return { cols: [], scale: 0 };
+            scale = sum > 0 ? total / sum : 1;
+            list.forEach(x => { x.width = x.width * scale; });
+        }
+        return { cols: list, scale };
     }
-    private fmt(d?: Date): string { return d ? d.toLocaleDateString(undefined,{day:"2-digit",month:"short",year:"numeric"}) : "Not recorded"; }
-    private truncate(s:string,n:number):string { return s.length>n?s.slice(0,n-1)+"…":s; }
+
+    private cellText(key: ColumnKey, r: TaskRow, status: string): string {
+        switch (key) {
+            case "task": return r.task;
+            case "owner": return r.owner;
+            case "status": return status.charAt(0) + status.slice(1).toLowerCase();
+            case "days": {
+                if (r.taskCompleted || status === "COMPLETED") return "\u2014";
+                return Math.ceil((r.end.getTime() - startOfDay(new Date()).getTime()) / DAY_MS) + "d";
+            }
+            case "requestor": return r.requestor;
+            case "priority": return r.priority || "\u2014";
+            case "start": return this.fmt(r.start);
+            case "end": return this.fmt(r.end);
+        }
+        return "";
+    }
+
+    private renderTimeline(host: HTMLDivElement, rows: TaskRow[], win: { from?: Date; to?: Date }, zoomToRange: boolean): void {
+        const s = this.settings;
+        const headerFont = this.font(s.grid.headerFont);
+        const rowFont = this.font(s.grid.rowFont);
+        const groupFont = this.font(s.grid.groupFont);
+        const axisFont = this.font(s.timeline.axisFont);
+        const labelFont = this.font(s.dataLabels.font);
+        const markerFont = this.font(s.markers.labelFont);
+        const cellPad = Math.max(0, Number(s.columns.cellPadding.value) || 0);
+        const wrapTasks = !!(s.columns.taskOverflow.value && s.columns.taskOverflow.value.value === "wrap");
+        const showGroups = !!s.grid.showGroups.value;
+        const { cols, scale } = this.columns();
+        const gridW = Math.round(cols.reduce((n, c) => n + c.width, 0));
+
+        // Time domain.
+        const today = new Date();
+        let min: number, max: number;
+        if (zoomToRange && (win.from || win.to)) {
+            const all: number[] = [];
+            rows.forEach(r => { all.push(r.start.getTime(), r.end.getTime()); });
+            min = win.from ? win.from.getTime() : Math.min(...all);
+            max = win.to ? win.to.getTime() : Math.max(...all);
+            const padMs = Math.max(DAY_MS, (max - min) * 0.01);
+            min -= padMs; max += padMs;
+        } else {
+            const all: number[] = [today.getTime()];
+            rows.forEach(r => [r.start, r.end, r.plannedReview, r.reviewCompleted, r.taskCompleted].forEach(d => { if (d) all.push(d.getTime()); }));
+            const padDays = Math.max(0, Number(s.timeline.padDays.value) || 0);
+            min = Math.min(...all) - padDays * DAY_MS; max = Math.max(...all) + padDays * DAY_MS;
+            const a = new Date(min); a.setDate(1); a.setHours(0, 0, 0, 0);
+            const b = new Date(max); b.setDate(1); b.setMonth(b.getMonth() + 1); b.setHours(0, 0, 0, 0);
+            min = a.getTime(); max = b.getTime();
+        }
+        if (max - min < DAY_MS) max = min + DAY_MS;
+
+        const pad = Math.max(0, Number(s.layout.padding.value) || 0);
+        const avail = Math.max(100, this.viewport.width - 2 * pad - 14);
+        const timelineW = Math.max(Number(s.layout.minTimelineWidth.value) || 500, avail - gridW);
+        const totalW = gridW + timelineW;
+        const x = (ms: number) => gridW + ((ms - min) / (max - min)) * timelineW;
+
+        // Header geometry.
+        const weekPattern = (s.timeline.weekFormat.value && s.timeline.weekFormat.value.value as string) || "d MMM";
+        const monthPattern = (s.timeline.monthFormat.value && s.timeline.monthFormat.value.value as string) || "MMMM yyyy";
+        const monthRowH = axisFont.size + 12;
+        const weekRowH = weekPattern === "none" ? 0 : axisFont.size + 10;
+        const headerH = Math.max(monthRowH + weekRowH, headerFont.size + 16);
+
+        // Body rows.
+        const baseRowH = Math.max(Number(s.layout.rowHeight.value) || 30, rowFont.size + 10, (Number(s.layout.barHeight.value) || 13) + 8);
+        const groupH = Math.max(Number(s.layout.groupRowHeight.value) || 24, groupFont.size + 10);
+        const taskCol = cols.find(c => c.key === "task");
+        const indent = showGroups ? 12 : 0;
+        const lineH = Math.round(rowFont.size * 1.25);
+        const makeTask = (r: TaskRow): BodyRow => {
+            if (wrapTasks && taskCol) {
+                const lines = this.wrap(r.task, taskCol.width - 2 * cellPad - indent, rowFont);
+                return { kind: "task", row: r, lines, h: Math.max(baseRowH, lines.length * lineH + 10) };
+            }
+            return { kind: "task", row: r, h: baseRowH };
+        };
+        const body: BodyRow[] = [];
+        const sorted = rows.slice().sort((a, b) => a.start.getTime() - b.start.getTime() || a.index - b.index);
+        if (showGroups) {
+            const groups = new Map<string, TaskRow[]>();
+            sorted.forEach(r => { const g = groups.get(r.category); if (g) g.push(r); else groups.set(r.category, [r]); });
+            Array.from(groups.keys()).sort((a, b) => a.localeCompare(b)).forEach(name => {
+                const g = groups.get(name);
+                body.push({ kind: "group", label: name, count: g.length, h: groupH });
+                g.forEach(r => body.push(makeTask(r)));
+            });
+        } else {
+            sorted.forEach(r => body.push(makeTask(r)));
+        }
+        const bodyH = body.reduce((n, b) => n + b.h, 0) + 4;
+
+        // Containers: fixed header (scrolls horizontally with the body) + scrolling body.
+        const headWrap = this.el("div", "cia-head", host);
+        const scroller = this.el("div", "cia-body", host);
+        const headSvg = this.svgEl("svg", { width: totalW, height: headerH, class: "cia-svg" }, headWrap);
+        const svg = this.svgEl("svg", { width: totalW, height: bodyH, class: "cia-svg" }, scroller);
+        scroller.addEventListener("scroll", () => { headWrap.scrollLeft = scroller.scrollLeft; this.bodyScroll = { left: scroller.scrollLeft, top: scroller.scrollTop }; });
+
+        const rowBg = colorOf(s.grid.rowBackground, "#FFFFFF");
+        const gridBg = colorOf(s.grid.gridBackground, "#FBFCFB");
+        const divider = colorOf(s.grid.borderColor, "#DCE5E0");
+
+        // ---- Header ----
+        this.svgEl("rect", { x: 0, y: 0, width: gridW, height: headerH, fill: colorOf(s.grid.headerBackground, "#F3F6F4") }, headSvg);
+        this.svgEl("rect", { x: gridW, y: 0, width: timelineW, height: headerH, fill: colorOf(s.timeline.axisBackground, "#F3F6F4") }, headSvg);
+        const headColor = colorOf(s.grid.headerColor, "#52635C");
+        let cx = 0;
+        cols.forEach(c => {
+            const anchor = c.align === "center" ? "middle" : c.align === "right" ? "end" : "start";
+            const tx = c.align === "center" ? cx + c.width / 2 : c.align === "right" ? cx + c.width - cellPad : cx + cellPad;
+            const t = this.svgEl("text", Object.assign({ x: tx, y: headerH / 2 + headerFont.size * 0.35, "text-anchor": anchor }, this.svgFont(headerFont, headColor)), headSvg, this.fit(c.header, c.width - 2 * cellPad, headerFont));
+            this.svgEl("title", {}, t, c.header);
+            cx += c.width;
+            this.svgEl("line", { x1: cx, y1: 4, x2: cx, y2: headerH - 4, stroke: divider }, headSvg);
+            if (s.columns.allowResize.value) {
+                const key = c.key;
+                const handle = this.svgEl("rect", { x: cx - 4, y: 0, width: 8, height: headerH, fill: "transparent", class: "cia-resize" }, headSvg);
+                this.svgEl("title", {}, handle, "Drag to resize " + (c.header || key));
+                handle.addEventListener("mousedown", (e: MouseEvent) => {
+                    e.preventDefault(); e.stopPropagation();
+                    const setW = this.widthOverride[key] !== undefined ? this.widthOverride[key] : (Number(s.columns.cols[key].width.value) || 80);
+                    this.drag = { key, startX: e.clientX, startWidth: setW, scale: scale || 1 };
+                });
+            }
+        });
+        // Month and week labels.
+        const axisColor = colorOf(s.timeline.axisColor, "#52635C");
+        const months: number[] = [];
+        const m0 = new Date(min); m0.setDate(1); m0.setHours(0, 0, 0, 0);
+        for (const m = new Date(m0.getTime()); m.getTime() < max; m.setMonth(m.getMonth() + 1)) months.push(m.getTime());
+        const monthPx = timelineW / Math.max(1, (max - min) / (30.4 * DAY_MS));
+        const sampleMonth = this.measure(this.monthLabel(new Date(2026, 8, 1), monthPattern), axisFont) + 10;
+        const monthStep = Math.max(1, Math.ceil(sampleMonth / Math.max(1, monthPx)));
+        const monthsG = this.svgEl("g", {}, headSvg);
+        months.forEach((ms, i) => {
+            const mx = x(ms);
+            if (mx >= gridW - 1 && s.timeline.showMonthLines.value) this.svgEl("line", { x1: mx, y1: 0, x2: mx, y2: headerH, stroke: colorOf(s.timeline.monthLineColor, "#E6ECE8") }, monthsG);
+            if (i % monthStep === 0) {
+                const lx = Math.max(gridW + 4, mx + 5);
+                const next = i + monthStep < months.length ? x(months[i + monthStep]) : gridW + timelineW;
+                if (next - lx > 20) this.svgEl("text", Object.assign({ x: lx, y: monthRowH / 2 + axisFont.size * 0.35 }, this.svgFont(axisFont, axisColor)), monthsG, this.fit(this.monthLabel(new Date(ms), monthPattern), next - lx - 4, axisFont));
+            }
+        });
+        const weeks: number[] = [];
+        const w0 = startOfDay(new Date(min)); w0.setDate(w0.getDate() + ((8 - (w0.getDay() || 7)) % 7));
+        for (const w = new Date(w0.getTime()); w.getTime() < max; w.setDate(w.getDate() + 7)) weeks.push(w.getTime());
+        const weekPx = (7 * DAY_MS / (max - min)) * timelineW;
+        const weekFont: FontSpec = { family: axisFont.family, size: axisFont.size, bold: false, italic: axisFont.italic };
+        const weekStep = weekPattern === "none" ? 0 : Math.max(1, Math.ceil((this.measure(this.weekLabel(new Date(2026, 11, 28), weekPattern), weekFont) + 8) / Math.max(1, weekPx)));
+        const todayX = x(today.getTime());
+        const todayVisible = s.timeline.showToday.value && todayX >= gridW && todayX <= gridW + timelineW;
+        const todayColor = colorOf(s.timeline.todayColor, "#547D70");
+        const todayFont: FontSpec = { family: axisFont.family, size: MIN_FONT, bold: true, italic: false };
+        const todayW = this.measure("TODAY", todayFont) + 10;
+        const todayPillX = Math.min(Math.max(todayX, gridW + todayW / 2), gridW + timelineW - todayW / 2);
+        const showPill = todayVisible && !!s.timeline.showTodayLabel.value;
+        if (weekStep) {
+            weeks.forEach((ms, i) => {
+                if (i % weekStep !== 0) return;
+                const wx = x(ms);
+                if (wx < gridW) return;
+                const wl = this.weekLabel(new Date(ms), weekPattern);
+                const lw = this.measure(wl, weekFont);
+                if (showPill && Math.abs(wx + 3 + lw / 2 - todayPillX) < (lw + todayW) / 2 + 2) return;
+                this.svgEl("text", Object.assign({ x: wx + 3, y: monthRowH + weekRowH / 2 + axisFont.size * 0.35 }, this.svgFont(weekFont, axisColor), { opacity: 0.8 }), headSvg, wl);
+            });
+        }
+        if (showPill) {
+            this.svgEl("rect", { x: todayPillX - todayW / 2, y: headerH - todayFont.size - 8, width: todayW, height: todayFont.size + 6, rx: 4, fill: todayColor }, headSvg);
+            this.svgEl("text", Object.assign({ x: todayPillX, y: headerH - 6, "text-anchor": "middle" }, this.svgFont(todayFont, "#FFFFFF")), headSvg, "TODAY");
+        }
+        this.svgEl("line", { x1: gridW, y1: 0, x2: gridW, y2: headerH, stroke: divider, "stroke-width": 1.5 }, headSvg);
+        this.svgEl("line", { x1: 0, y1: headerH - 0.5, x2: totalW, y2: headerH - 0.5, stroke: divider }, headSvg);
+
+        // ---- Body ----
+        this.svgEl("rect", { x: 0, y: 0, width: totalW, height: bodyH, fill: rowBg }, svg);
+        const defs = this.svgEl("defs", {}, svg);
+        const clip = this.svgEl("clipPath", { id: "cia-tl-clip" }, defs);
+        this.svgEl("rect", { x: gridW, y: 0, width: timelineW, height: bodyH }, clip);
+        const bandColor = colorOf(s.grid.bandColor, "#F7FAF8");
+        const rowLine = colorOf(s.grid.rowLineColor, "#EDF1EF");
+        // Row backgrounds.
+        let y = 0, taskIdx = 0;
+        body.forEach(b => {
+            if (b.kind === "group") {
+                this.svgEl("rect", { x: 0, y, width: totalW, height: b.h, fill: colorOf(s.grid.groupBackground, "#E8F1ED") }, svg);
+            } else {
+                const fill = s.grid.banding.value && taskIdx % 2 === 1 ? bandColor : rowBg;
+                this.svgEl("rect", { x: 0, y, width: totalW, height: b.h, fill }, svg);
+                if (gridW > 0 && fill === rowBg && gridBg !== rowBg) this.svgEl("rect", { x: 0, y, width: gridW, height: b.h, fill: gridBg }, svg);
+                taskIdx++;
+            }
+            y += b.h;
+        });
+        // Gridlines.
+        const tl = this.svgEl("g", { "clip-path": "url(#cia-tl-clip)" }, svg);
+        if (s.timeline.showWeekLines.value) weeks.forEach(ms => { const wx = x(ms); this.svgEl("line", { x1: wx, y1: 0, x2: wx, y2: bodyH, stroke: colorOf(s.timeline.weekLineColor, "#F0F3F1") }, tl); });
+        if (s.timeline.showMonthLines.value) months.forEach(ms => { const mx = x(ms); this.svgEl("line", { x1: mx, y1: 0, x2: mx, y2: bodyH, stroke: colorOf(s.timeline.monthLineColor, "#E6ECE8") }, tl); });
+
+        const m = s.markers;
+        const msize = Math.max(2, Number(m.markerSize.value) || 5);
+        const barH = Math.max(4, Number(s.layout.barHeight.value) || 13);
+        const radius = Math.max(0, Number(s.layout.barRadius.value) || 0);
+        const tintOpacity = Math.max(0, Math.min(100, Number(s.statusColors.remainingOpacity.value))) / 100;
+        const pillOpacity = Math.max(0, Math.min(100, Number(s.statusColors.pillOpacity.value))) / 100;
+        const rowColor = colorOf(s.grid.rowColor, "#34463F");
+        const labelContent = (s.dataLabels.content.value && s.dataLabels.content.value.value as string) || "elapsed";
+        const labelPos = (s.dataLabels.position.value && s.dataLabels.position.value.value as string) || "inside";
+        const hasSelection = this.selectedKeys.size > 0;
+        const diamond = (parent: Element, px: number, py: number, size: number, fill: string, label: string) => {
+            const d = this.svgEl("polygon", { points: `${px},${py - size} ${px + size},${py} ${px},${py + size} ${px - size},${py}`, fill, stroke: "#FFFFFF", "stroke-width": 1 }, parent);
+            this.svgEl("title", {}, d, label);
+        };
+
+        y = 0;
+        body.forEach(b => {
+            if (b.kind === "group") {
+                const gt = this.svgEl("text", Object.assign({ x: cellPad + 2, y: y + b.h / 2 + groupFont.size * 0.35 }, this.svgFont(groupFont, colorOf(s.grid.groupColor, "#315B4D"))), svg,
+                    this.fit(`\u25BE  ${b.label}  (${b.count})`, Math.max(gridW, 200) - cellPad, groupFont));
+                this.svgEl("title", {}, gt, b.label);
+                y += b.h;
+                return;
+            }
+            const r = b.row;
+            const status = this.effectiveStatus(r);
+            const sColor = this.statusColor(status);
+            const color = this.barColor(r, status);
+            const cy = y + b.h / 2;
+            const rowG = this.svgEl("g", { class: "cia-row" }, svg);
+            if (hasSelection && r.selectionId && !this.selectedKeys.has(r.selectionId.getKey())) rowG.setAttribute("opacity", "0.35");
+            if (s.grid.showRowLines.value) this.svgEl("line", { x1: 0, y1: y + b.h - 0.5, x2: totalW, y2: y + b.h - 0.5, stroke: rowLine }, rowG);
+
+            // Grid cells.
+            let colX = 0;
+            cols.forEach(c => {
+                const w = c.width;
+                const inner = w - 2 * cellPad - (c.key === "task" ? indent : 0);
+                const anchor = c.align === "center" ? "middle" : c.align === "right" ? "end" : "start";
+                const tx = c.align === "center" ? colX + w / 2 : c.align === "right" ? colX + w - cellPad : colX + cellPad + (c.key === "task" ? indent : 0);
+                const raw = this.cellText(c.key, r, status);
+                if (c.key === "status") {
+                    const fsb: FontSpec = { family: rowFont.family, size: rowFont.size, bold: true, italic: rowFont.italic };
+                    const label = this.fit(raw, inner - 12, fsb);
+                    const pw = Math.min(inner, this.measure(label, fsb) + 14);
+                    const px = c.align === "center" ? colX + (w - pw) / 2 : c.align === "right" ? colX + w - cellPad - pw : colX + cellPad;
+                    if (pw > 0) this.svgEl("rect", { x: px, y: cy - (fsb.size + 8) / 2, width: pw, height: fsb.size + 8, rx: 5, fill: sColor, opacity: pillOpacity }, rowG);
+                    const t = this.svgEl("text", Object.assign({ x: px + pw / 2, y: cy + fsb.size * 0.35, "text-anchor": "middle" }, this.svgFont(fsb, sColor)), rowG, label);
+                    this.svgEl("title", {}, t, raw);
+                } else if (c.key === "task" && b.lines) {
+                    const t = this.svgEl("text", Object.assign({ x: tx, y: 0, "text-anchor": anchor }, this.svgFont(rowFont, rowColor)), rowG);
+                    const top = cy - (b.lines.length * lineH) / 2 + lineH / 2 + rowFont.size * 0.35;
+                    b.lines.forEach((ln, i) => this.svgEl("tspan", { x: tx, y: top + i * lineH }, t, ln));
+                    this.svgEl("title", {}, t, raw);
+                } else {
+                    const isDays = c.key === "days";
+                    const neg = isDays && /^-/.test(raw);
+                    const t = this.svgEl("text", Object.assign({ x: tx, y: cy + rowFont.size * 0.35, "text-anchor": anchor }, this.svgFont(rowFont, neg ? this.statusColor("OVERDUE") : rowColor)), rowG, this.fit(raw, inner, rowFont));
+                    this.svgEl("title", {}, t, raw);
+                }
+                colX += w;
+            });
+
+            // Timeline.
+            const g = this.svgEl("g", { "clip-path": "url(#cia-tl-clip)" }, rowG);
+            const sx = x(r.start.getTime()), ex = x(r.end.getTime()), bw = Math.max(4, ex - sx);
+            this.svgEl("rect", { x: sx, y: cy - barH / 2, width: bw, height: barH, rx: radius, fill: color, opacity: tintOpacity }, g);
+            const elapsed = Math.max(0, Math.min(1, (Date.now() - r.start.getTime()) / Math.max(1, r.end.getTime() - r.start.getTime())));
+            if (elapsed > 0) this.svgEl("rect", { x: sx, y: cy - barH / 2, width: Math.max(0, bw * elapsed), height: barH, rx: radius, fill: color }, g);
+            if (m.showDeadline.value) diamond(g, ex, cy, msize, colorOf(m.deadlineColor, "#299C96"), "Deadline " + this.fmt(r.end));
+            if (r.plannedReview && m.showPlannedReview.value) {
+                const px = x(r.plannedReview.getTime()); const pc = colorOf(m.plannedReviewColor, "#D6A52A");
+                diamond(g, px, cy, msize, pc, `${r.reviewId} | Planned review ${this.fmt(r.plannedReview)}`);
+                if (m.showLabels.value) this.svgEl("text", Object.assign({ x: px + msize + 3, y: cy - msize - 2 }, this.svgFont(markerFont, pc)), g, `IR ${this.fmt(r.plannedReview)}`);
+            }
+            if (r.reviewCompleted && m.showReviewDone.value) {
+                const px = x(r.reviewCompleted.getTime()); const rc = colorOf(m.reviewDoneColor, "#3978C6");
+                const c = this.svgEl("circle", { cx: px, cy, r: msize, fill: rc, stroke: "#FFFFFF", "stroke-width": 1.5 }, g);
+                this.svgEl("title", {}, c, `Review completed ${this.fmt(r.reviewCompleted)}`);
+                if (m.showLabels.value) this.svgEl("text", Object.assign({ x: px + msize + 3, y: cy + msize + markerFont.size }, this.svgFont(markerFont, rc)), g, `Reviewed ${this.fmt(r.reviewCompleted)}`);
+            }
+            if (r.taskCompleted && m.showTaskDone.value) {
+                const px = x(r.taskCompleted.getTime()); const dc = colorOf(m.taskDoneColor, "#426B5B");
+                const c = this.svgEl("circle", { cx: px, cy, r: msize + 2, fill: dc, stroke: "#FFFFFF", "stroke-width": 1.5 }, g);
+                this.svgEl("title", {}, c, `Task completed ${this.fmt(r.taskCompleted)}`);
+                this.svgEl("text", { x: px, y: cy + (msize + 2) * 0.55, fill: "#FFFFFF", "font-size": Math.max(MIN_FONT, msize * 2), "font-weight": 700, "text-anchor": "middle", "font-family": DEFAULT_FONT_CSS }, g, "\u2713");
+                if (m.showLabels.value) this.svgEl("text", Object.assign({ x: px + msize + 5, y: cy + markerFont.size * 0.35 }, this.svgFont(markerFont, dc)), g, `Done ${this.fmt(r.taskCompleted)}`);
+            }
+            if (status === "OVERDUE" && !r.taskCompleted && m.showOverdue.value && today > r.end) {
+                const oc = colorOf(m.overdueColor, "#D65B60");
+                this.svgEl("line", { x1: ex + 3, y1: cy, x2: todayX, y2: cy, stroke: oc, "stroke-width": 2, "stroke-dasharray": "4 3" }, g);
+                this.svgEl("text", { x: Math.min(todayX, ex + 15), y: cy - msize - 2, fill: oc, "font-size": MIN_FONT, "font-family": DEFAULT_FONT_CSS }, g, "\u26A0");
+            }
+            // Data label.
+            if (s.dataLabels.show.value) {
+                const days = Math.ceil((r.end.getTime() - startOfDay(today).getTime()) / DAY_MS);
+                const textByContent: Record<string, string> = {
+                    elapsed: `${Math.round(elapsed * 100)}%`,
+                    daysLeft: r.taskCompleted ? "Done" : `${days}d`,
+                    duration: `${Math.max(1, Math.round((r.end.getTime() - r.start.getTime()) / DAY_MS))}d`,
+                    dates: `${this.fmt(r.start)} \u2013 ${this.fmt(r.end)}`,
+                    end: this.fmt(r.end),
+                    task: r.task,
+                    status: status.charAt(0) + status.slice(1).toLowerCase()
+                };
+                const lt = textByContent[labelContent] || textByContent.elapsed;
+                const lw = this.measure(lt, labelFont);
+                const insideSpan = labelContent === "elapsed" && elapsed > 0 ? bw * elapsed : bw;
+                if (labelPos === "inside" && lw + 6 <= insideSpan) {
+                    this.svgEl("text", Object.assign({ x: sx + insideSpan / 2, y: cy + labelFont.size * 0.35, "text-anchor": "middle" }, this.svgFont(labelFont, colorOf(s.dataLabels.color, "#FFFFFF"))), g, lt);
+                } else if (labelPos === "inside" && lw + 6 <= bw) {
+                    this.svgEl("text", Object.assign({ x: sx + bw / 2, y: cy + labelFont.size * 0.35, "text-anchor": "middle" }, this.svgFont(labelFont, colorOf(s.dataLabels.color, "#FFFFFF"))), g, lt);
+                } else {
+                    const off = m.showDeadline.value ? msize + 4 : 4;
+                    this.svgEl("text", Object.assign({ x: ex + off, y: cy + labelFont.size * 0.35 }, this.svgFont(labelFont, colorOf(s.dataLabels.outsideColor, "#34463F"))), g, lt);
+                }
+            }
+            // Hit area + tooltip + selection.
+            const hit = this.svgEl("rect", { x: 0, y, width: totalW, height: b.h, fill: "transparent", class: "cia-hit" }, rowG);
+            this.svgEl("title", {}, hit, `${r.task}\nOwner: ${r.owner}\nRequestor: ${r.requestor}\nStatus: ${status}\nStart: ${this.fmt(r.start)}\nDeadline: ${this.fmt(r.end)}\nPlanned review: ${this.fmt(r.plannedReview)}\nReview completed: ${this.fmt(r.reviewCompleted)}\nTask completed: ${this.fmt(r.taskCompleted)}\nPriority: ${r.priority}`);
+            hit.addEventListener("click", (ev: MouseEvent) => {
+                if (!r.selectionId) return;
+                this.selectionManager.select(r.selectionId, ev.ctrlKey || ev.metaKey).then((ids: ISelectionId[]) => {
+                    this.selectedKeys = new Set(ids.map(id => id.getKey()));
+                    this.render();
+                });
+            });
+            hit.addEventListener("contextmenu", (ev: MouseEvent) => {
+                this.selectionManager.showContextMenu(r.selectionId || {}, { x: ev.clientX, y: ev.clientY });
+                ev.preventDefault(); ev.stopPropagation();
+            });
+            y += b.h;
+        });
+        // Today line + divider on top.
+        if (todayVisible) this.svgEl("line", { x1: todayX, y1: 0, x2: todayX, y2: bodyH, stroke: todayColor, "stroke-width": 1.5, "stroke-dasharray": "5 4" }, svg);
+        if (gridW > 0) this.svgEl("line", { x1: gridW, y1: 0, x2: gridW, y2: bodyH, stroke: divider, "stroke-width": 1.5 }, svg);
+
+        scroller.scrollLeft = this.bodyScroll.left;
+        scroller.scrollTop = this.bodyScroll.top;
+        headWrap.scrollLeft = scroller.scrollLeft;
+    }
+
+    /* ---------------- column resize ---------------- */
+
+    private onDragMove(e: MouseEvent): void {
+        if (!this.drag) return;
+        const d = this.drag;
+        const next = Math.max(20, Math.min(800, Math.round(d.startWidth + (e.clientX - d.startX) / (d.scale || 1))));
+        if (this.widthOverride[d.key] === next) return;
+        this.widthOverride[d.key] = next;
+        if (!this.dragFrame) this.dragFrame = requestAnimationFrame(() => { this.dragFrame = 0; this.render(); });
+    }
+    private onDragEnd(): void {
+        if (!this.drag) return;
+        const key = this.drag.key;
+        this.drag = null;
+        const w = this.widthOverride[key];
+        if (w === undefined) return;
+        const props: { [name: string]: powerbi.DataViewPropertyValue } = {};
+        props[key + "Width"] = w;
+        this.host.persistProperties({ merge: [{ objectName: "columns", selector: null, properties: props }] });
+        // Keep the override until the persisted value arrives, so the column doesn't jump back.
+        this.settings.columns.cols[key].width.value = w;
+        delete this.widthOverride[key];
+    }
 }

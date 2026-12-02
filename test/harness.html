@@ -1,32 +1,61 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>CIA Project Gantt - local harness</title>
 <link rel="stylesheet" href="../.tmp/drop/visual.css">
-<style>body{margin:0;font-family:Segoe UI,Arial,sans-serif} #host{width:1200px;height:700px;position:relative}</style></head>
+<style>html,body{margin:0;background:#EEF1EF;font-family:Calibri,Segoe UI,Arial,sans-serif} #host{position:absolute;left:10px;top:10px;background:#fff;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.2)}</style></head>
 <body><div id="host"></div>
 <script>window.powerbi={visuals:{plugins:{}}};</script>
 <script src="../.tmp/drop/visual.js"></script>
 <script>
 const GUID="CIAProjectGantt9F31A7C2B6D44E2A8C5F";
-window.__errors=[];
+window.__errors=[]; window.__persisted=[];
 window.addEventListener("error",e=>window.__errors.push(String(e.message)));
+let visual, current=null;
+function doUpdate(){
+  const el=document.getElementById("host");
+  el.style.width=current.viewport.width+"px"; el.style.height=current.viewport.height+"px";
+  visual.update({dataViews:[current.dv],viewport:current.viewport,type:2});
+}
 const host={
-  createSelectionManager:()=>({select:()=>Promise.resolve([]),getSelectionIds:()=>[]}),
-  createSelectionIdBuilder:()=>({withTable:()=>({createSelectionId:()=>({getKey:()=>"k"})})}),
+  locale:"en-US",
+  createSelectionManager:()=>({select:(id)=>Promise.resolve([id]),getSelectionIds:()=>[],showContextMenu:()=>Promise.resolve(),clear:()=>Promise.resolve()}),
+  createSelectionIdBuilder:()=>({withTable:(t,i)=>({createSelectionId:()=>({getKey:()=>"row"+i})})}),
+  persistProperties:(changes)=>{
+    window.__persisted.push(JSON.parse(JSON.stringify(changes)));
+    (changes.merge||[]).forEach(m=>{ const o=current.dv.metadata.objects=current.dv.metadata.objects||{}; o[m.objectName]=Object.assign({},o[m.objectName],m.properties); });
+    setTimeout(doUpdate,0);
+  }
 };
-let visual;
-window.render=function(columns,rows){
+window.render=function(columns,rows,objects,viewport){
   const el=document.getElementById("host"); el.textContent="";
+  window.__persisted=[];
   visual=window.powerbi.visuals.plugins[GUID].create({element:el,host});
-  const dv={metadata:{columns:[],objects:undefined},table:{columns,rows}};
-  visual.update({dataViews:[dv],viewport:{width:1200,height:700},type:2});
-  const hits=[...el.querySelectorAll("svg rect[cursor=pointer]")];
+  const rowArr=rows.map(r=>{ const a=r.values.slice(); if(r.objects) a.objects=r.objects; return a; });
+  current={dv:{metadata:{columns:[],objects:objects||{}},table:{columns,rows:rowArr}},viewport:viewport||{width:1200,height:640}};
+  doUpdate();
+  return window.inspect();
+};
+window.inspect=function(){
+  const el=document.getElementById("host");
+  const texts=[...el.querySelectorAll("text,tspan,div,span,select,input,button,label,option")].filter(n=>(n.textContent||"").trim()||n.tagName==="INPUT");
+  const sizes=texts.map(n=>parseFloat(getComputedStyle(n).fontSize)).filter(x=>!isNaN(x));
+  const hits=[...el.querySelectorAll("rect.cia-hit")];
+  const bodySvg=el.querySelector(".cia-body svg");
   return {
     rowCount:hits.length,
+    rowHeights:hits.map(h=>+h.getAttribute("height")),
     tooltips:hits.map(h=>(h.querySelector("title")||{}).textContent||""),
     empty:(el.querySelector(".cia-empty")||{}).textContent||null,
-    kpis:el.querySelectorAll(".cia-kpi").length,
-    selects:el.querySelectorAll("select").length,
-    legend:el.querySelectorAll(".cia-legend span").length,
+    hasTitle:!!el.querySelector(".cia-title,.cia-subtitle,.cia-header"),
+    filterBar:!!el.querySelector(".cia-filterbar"),
+    rangeValue:(el.querySelector(".cia-filterbar select")||{}).value,
+    dateInputs:[...el.querySelectorAll(".cia-fb-date")].map(i=>i.value),
+    kpis:[...el.querySelectorAll(".cia-kpi-value")].map(v=>v.textContent),
+    headers:[...el.querySelectorAll(".cia-head text")].map(t=>({text:(t.firstChild&&t.firstChild.nodeType===3?t.firstChild.nodeValue:""),x:+t.getAttribute("x")})),
+    gridDividerX: (()=>{ const ls=[...el.querySelectorAll(".cia-head line")].filter(l=>l.getAttribute("stroke-width")==="1.5"); return ls.length? +ls[0].getAttribute("x1"):null; })(),
+    minFont: Math.min(...sizes), maxFont: Math.max(...sizes),
+    fontFamilies:[...new Set(texts.map(n=>getComputedStyle(n).fontFamily.split(",")[0].replace(/['"]/g,"").trim()))],
+    barFills:[...el.querySelectorAll(".cia-body rect")].map(r=>r.getAttribute("fill")).filter(f=>f&&f.startsWith("#")),
+    persisted:window.__persisted.slice(),
     errors:window.__errors.slice()
   };
 };
