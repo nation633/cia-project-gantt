@@ -23,6 +23,34 @@ const COLORS: Record<string, string> = {
 };
 const NS = "http://www.w3.org/2000/svg";
 
+/**
+ * Convert whatever Power BI hands us for a date role into a Date.
+ * Columns usually arrive as Date objects, but DAX measures (and text/number columns) can arrive
+ * as ISO text, yyyymmdd, epoch milliseconds/seconds or Excel serial numbers.
+ */
+export function coerceDate(v: unknown): Date | undefined {
+    if (v === null || v === undefined || v === "") return undefined;
+    if (v instanceof Date) return isNaN(v.getTime()) ? undefined : v;
+    let n: number | undefined;
+    if (typeof v === "number") n = v;
+    else if (typeof v === "string") {
+        const t = v.trim();
+        if (!t) return undefined;
+        if (/^-?\d+(\.\d+)?$/.test(t)) n = Number(t);
+        else { const d = new Date(t); return isNaN(d.getTime()) ? undefined : d; }
+    } else if (typeof v === "boolean") return undefined;
+    else { const d = new Date(v as any); return isNaN(d.getTime()) ? undefined : d; }
+    if (n === undefined || !isFinite(n)) return undefined;
+    if (n >= 19000101 && n <= 29991231 && Number.isInteger(n)) {           // yyyymmdd
+        const d = new Date(Math.floor(n / 10000), Math.floor((n % 10000) / 100) - 1, n % 100);
+        return isNaN(d.getTime()) ? undefined : d;
+    }
+    if (n >= 1e11) return new Date(n);                                      // epoch milliseconds
+    if (n >= 1e9) return new Date(n * 1000);                                // epoch seconds
+    if (n >= 20000 && n <= 80000) return new Date(Math.round((n - 25569) * 86400000) + new Date().getTimezoneOffset() * 60000); // Excel / DAX serial
+    return undefined;
+}
+
 export class Visual implements IVisual {
     private host: IVisualHost;
     private selectionManager: ISelectionManager;
@@ -48,7 +76,12 @@ export class Visual implements IVisual {
         this.root.className = "cia-gantt";
         const header = document.createElement("div");
         header.className = "cia-header";
-        header.innerHTML = '<div><div class="cia-title">CIA Sales Request | Delivery Overview</div><div class="cia-subtitle">Schedules, SLA deadlines and task status</div></div><div class="cia-date"></div>';
+        const titleWrap = document.createElement("div");
+        const title = document.createElement("div"); title.className = "cia-title"; title.textContent = "CIA Sales Request | Delivery Overview";
+        const subtitle = document.createElement("div"); subtitle.className = "cia-subtitle"; subtitle.textContent = "Schedules, SLA deadlines and task status";
+        titleWrap.append(title, subtitle);
+        const dateEl = document.createElement("div"); dateEl.className = "cia-date";
+        header.append(titleWrap, dateEl);
         this.kpis = document.createElement("div"); this.kpis.className = "cia-kpis";
         this.controls = document.createElement("div"); this.controls.className = "cia-controls";
         this.scroll = document.createElement("div"); this.scroll.className = "cia-scroll";
@@ -60,9 +93,13 @@ export class Visual implements IVisual {
     public update(options: VisualUpdateOptions): void {
         const dv: DataView | undefined = options.dataViews && options.dataViews[0];
         if (!dv || !dv.table || !dv.table.rows || !dv.table.columns) {
-            this.showEmpty("Add Task, Start Date and End Date to the field wells to begin.");
+            this.showEmpty("Add Task, Start Date and End Date (columns or measures) to the field wells to begin.");
             return;
         }
+        const bound = new Set<string>();
+        dv.table.columns.forEach(c => { if (c.roles) Object.keys(c.roles).forEach(r => { if (c.roles![r]) bound.add(r); }); });
+        const missing = [["task", "Task"], ["startDate", "Start Date"], ["endDate", "End Date"]].filter(([k]) => !bound.has(k)).map(([, n]) => n);
+        if (missing.length) { this.showEmpty("Add " + missing.join(", ") + " to the field wells to begin."); return; }
         this.readSettings(dv);
         this.rows = this.parseRows(dv.table);
         if (!this.rows.length) { this.showEmpty("No valid tasks found. Check that Task, Start Date and End Date are populated."); return; }
@@ -86,13 +123,9 @@ export class Visual implements IVisual {
 
     private parseRows(table: DataViewTable): TaskRow[] {
         const indexes: Record<string, number> = {};
-        table.columns.forEach((c, i) => { if (c.roles) Object.keys(c.roles).forEach(r => { if (c.roles![r]) indexes[r] = i; }); });
+        table.columns.forEach((c, i) => { if (c.roles) Object.keys(c.roles).forEach(r => { if (c.roles![r] && indexes[r] === undefined) indexes[r] = i; }); });
         const val = (r: any[], role: string): any => indexes[role] === undefined ? null : r[indexes[role]];
-        const date = (v: any): Date | undefined => {
-            if (v === null || v === undefined || v === "") return undefined;
-            const d = v instanceof Date ? v : new Date(v);
-            return isNaN(d.getTime()) ? undefined : d;
-        };
+        const date = (v: any): Date | undefined => coerceDate(v);
         const text = (v: any, fallback = ""): string => v === null || v === undefined || v === "" ? fallback : String(v);
         return table.rows.map((r, i) => {
             const start = date(val(r, "startDate")); const end = date(val(r, "endDate"));
@@ -129,18 +162,27 @@ export class Visual implements IVisual {
             ["Overdue", counts["OVERDUE"], "⚠", "#C94D54", "#F9E7E7"],
             ["Completed", counts["COMPLETED"], "✓", "#426B5B", "#E2EEE8"]
         ];
-        this.kpis.innerHTML = cards.map(c => `<div class="cia-kpi"><div class="cia-kpi-icon" style="color:${c[3]};background:${c[4]}">${c[2]}</div><div><div class="cia-kpi-label">${c[0]}</div><div class="cia-kpi-value" style="color:${c[3]}">${c[1]}</div></div></div>`).join("");
+        this.clear(this.kpis);
+        cards.forEach(c => {
+            const card = document.createElement("div"); card.className = "cia-kpi";
+            const icon = document.createElement("div"); icon.className = "cia-kpi-icon"; icon.style.color = String(c[3]); icon.style.background = String(c[4]); icon.textContent = String(c[2]);
+            const body = document.createElement("div");
+            const label = document.createElement("div"); label.className = "cia-kpi-label"; label.textContent = String(c[0]);
+            const value = document.createElement("div"); value.className = "cia-kpi-value"; value.style.color = String(c[3]); value.textContent = String(c[1]);
+            body.append(label, value); card.append(icon, body); this.kpis.appendChild(card);
+        });
     }
 
     private renderControls(): void {
         const defs: [string, string, (r: TaskRow) => string][] = [
             ["category", "Team", r => r.category], ["owner", "Analyst", r => r.owner], ["status", "Status", r => this.effectiveStatus(r)]
         ];
-        this.controls.innerHTML = "";
+        this.clear(this.controls);
         defs.forEach(([key, label, getter]) => {
             const select = document.createElement("select"); select.setAttribute("aria-label", label);
             const values = Array.from(new Set(this.rows.map(getter))).sort();
-            select.innerHTML = `<option value="All">${label}: All</option>` + values.map(v => `<option value="${this.escape(v)}">${this.escape(v)}</option>`).join("");
+            const all = document.createElement("option"); all.value = "All"; all.textContent = `${label}: All`; select.appendChild(all);
+            values.forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = v; select.appendChild(o); });
             select.value = this.filters[key] || "All";
             select.addEventListener("change", () => { this.filters[key] = select.value; this.applyFilters(); });
             this.controls.appendChild(select);
@@ -160,7 +202,7 @@ export class Visual implements IVisual {
     }
 
     private renderTimeline(): void {
-        this.scroll.innerHTML = "";
+        this.clear(this.scroll);
         if (!this.filteredRows.length) { this.showEmpty("No tasks match the selected filters."); return; }
         const left = 365, minTimeline = 650, width = Math.max(minTimeline, this.scroll.clientWidth - left);
         const allDates: Date[] = [];
@@ -234,11 +276,25 @@ export class Visual implements IVisual {
     }
 
     private renderLegend(): void {
-        this.legend.innerHTML = `<span><i class="cia-dot" style="background:#299C96"></i>In Progress</span><span><i class="cia-dot" style="background:#3978C6"></i>Testing</span><span><i class="cia-dot" style="background:#D65B60"></i>Overdue</span><span><i class="cia-dot" style="background:#426B5B"></i>Completed</span><span>◆ Business deadline</span><span style="color:#D6A52A">◆ Planned review</span><span style="color:#3978C6">● Review completed</span><span style="color:#426B5B">●✓ Task completed</span><span>┄ Overdue extension</span><span>Bar shading = elapsed schedule time</span>`;
+        this.clear(this.legend);
+        const items: [string, string, boolean][] = [
+            ["#299C96", "In Progress", true], ["#3978C6", "Testing", true], ["#D65B60", "Overdue", true], ["#426B5B", "Completed", true],
+            ["", "◆ Business deadline", false], ["#D6A52A", "◆ Planned review", false], ["#3978C6", "● Review completed", false],
+            ["#426B5B", "●✓ Task completed", false], ["", "┄ Overdue extension", false], ["", "Bar shading = elapsed schedule time", false]
+        ];
+        items.forEach(([color, text, dot]) => {
+            const span = document.createElement("span");
+            if (dot) { const d = document.createElement("i"); d.className = "cia-dot"; d.style.background = color; span.appendChild(d); }
+            else if (color) span.style.color = color;
+            span.appendChild(document.createTextNode(text)); this.legend.appendChild(span);
+        });
     }
 
-    private showEmpty(message: string): void { this.scroll.innerHTML = `<div class="cia-empty">${this.escape(message)}</div>`; }
+    private clear(el: HTMLElement): void { while (el.firstChild) el.removeChild(el.firstChild); }
+    private showEmpty(message: string): void {
+        this.clear(this.scroll);
+        const d = document.createElement("div"); d.className = "cia-empty"; d.textContent = message; this.scroll.appendChild(d);
+    }
     private fmt(d?: Date): string { return d ? d.toLocaleDateString(undefined,{day:"2-digit",month:"short",year:"numeric"}) : "Not recorded"; }
     private truncate(s:string,n:number):string { return s.length>n?s.slice(0,n-1)+"…":s; }
-    private escape(s:string):string { return s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c] as string)); }
 }

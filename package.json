@@ -1,6 +1,6 @@
 {
   "name": "cia-project-gantt",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "CIA Sales Request delivery overview Power BI custom Gantt visual",
   "private": true,
   "scripts": {

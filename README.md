@@ -5,7 +5,37 @@ A Power BI custom visual source project for the CIA Sales Request delivery overv
 
 ## Packaged visual
 
-A prebuilt `.pbiviz` for Power BI Desktop is attached to the [v1.0.0.0 release](https://github.com/nation633/cia-project-gantt/releases/tag/v1.0.0.0) and also kept in `packages/`. Import it with **Visualizations > ... > Import a visual from a file**.
+A prebuilt `.pbiviz` for Power BI Desktop is attached to the [v1.0.1.0 release](https://github.com/nation633/cia-project-gantt/releases/tag/v1.0.1.0) and also kept in `packages/`. Import it with **Visualizations > ... > Import a visual from a file**.
+
+## Field wells (v1.0.1.0)
+
+Every well accepts **either a column or a DAX measure** (kind `GroupingOrMeasure`) and takes one field. There are no data-type restrictions, so numeric IDs and text-returning measures work too.
+
+| Well | Required | Typical field |
+|---|---|---|
+| Task / Project Name | yes | `Project Name` |
+| Start Date / Date Received | yes | `Date Received` |
+| End Date / Business Deadline | yes | `Business Deadline` |
+| Status / Status_1 | no | `Status_1` |
+| Category / Team | no | `Team` |
+| Owner / Analyst Name | no | `Analyst Name` |
+| Requestor | no | `Requestor` |
+| Planned Internal Review Date | no | `Internal Review Date` |
+| Actual Internal Review Completion | no | `internal Review` |
+| Actual Task Completion Date | no | `Date Completed` |
+| Internal Review Identifier | no | `projectname` |
+| Priority Level | no | `Priority Level` |
+
+Date wells accept a date column (choose the plain date field, not *Date Hierarchy*, from the field's dropdown), or a measure that returns a date, ISO text, `yyyymmdd`, epoch milliseconds or an Excel/DAX date serial number.
+
+## Changelog
+
+- **1.0.1.0**: fixed the field wells so columns and DAX measures can be added (roles were `Grouping` only, with text-only type restrictions). Dates are parsed from dates, text, numbers and measures. The 7 lint errors (`innerHTML`) are gone. Added `test/` local harness.
+- **1.0.0.0**: first release.
+
+## Local test harness
+
+After `pbiviz package`, run `PUPPETEER=<path to puppeteer-core> node test/run-harness.mjs` to render the bundle with column-based and measure-based table data views in headless Chrome.
 
 ## Included in this first build
 
@@ -62,7 +92,7 @@ If your organisation blocks unsigned/private custom visuals, your Power BI admin
 | Review Identifier | `projectname` |
 | Priority | `Priority Level` |
 
-**Important:** This visual's first release accepts date columns in the Start Date and End Date roles. If your existing `Start Date` and `Task END` are DAX measures rather than columns, bind the underlying date columns (`Date Received` and `Business Deadline`) instead. The optional fields can be left empty.
+**Note:** From 1.0.1.0 the Start Date and End Date wells accept either date columns or DAX measures that return dates. The optional fields can be left empty.
 
 ## Notes / known v1 limitations
 

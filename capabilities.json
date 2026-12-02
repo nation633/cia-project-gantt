@@ -4,97 +4,74 @@
     {
       "name": "task",
       "displayName": "Task / Project Name",
-      "kind": "Grouping",
-      "requiredTypes": [
-        {
-          "text": true
-        }
-      ]
+      "kind": "GroupingOrMeasure",
+      "description": "Task or project name. One row per task. Column or measure."
     },
     {
       "name": "startDate",
       "displayName": "Start Date / Date Received",
-      "kind": "Grouping"
+      "kind": "GroupingOrMeasure",
+      "description": "Start date. A date column (pick the plain date, not Date Hierarchy) or a DAX measure returning a date."
     },
     {
       "name": "endDate",
       "displayName": "End Date / Business Deadline",
-      "kind": "Grouping"
+      "kind": "GroupingOrMeasure",
+      "description": "End date / business deadline. A date column or a DAX measure returning a date."
     },
     {
       "name": "status",
       "displayName": "Status / Status_1",
-      "kind": "Grouping",
-      "requiredTypes": [
-        {
-          "text": true
-        }
-      ]
+      "kind": "GroupingOrMeasure",
+      "description": "Status / Status_1. Optional. Column or measure."
     },
     {
       "name": "category",
       "displayName": "Category / Team",
-      "kind": "Grouping",
-      "requiredTypes": [
-        {
-          "text": true
-        }
-      ]
+      "kind": "GroupingOrMeasure",
+      "description": "Category / Team. Optional. Column or measure."
     },
     {
       "name": "owner",
       "displayName": "Owner / Analyst Name",
-      "kind": "Grouping",
-      "requiredTypes": [
-        {
-          "text": true
-        }
-      ]
+      "kind": "GroupingOrMeasure",
+      "description": "Owner / Analyst Name. Optional. Column or measure."
     },
     {
       "name": "requestor",
       "displayName": "Requestor",
-      "kind": "Grouping",
-      "requiredTypes": [
-        {
-          "text": true
-        }
-      ]
+      "kind": "GroupingOrMeasure",
+      "description": "Requestor. Optional. Column or measure."
     },
     {
       "name": "plannedReview",
       "displayName": "Planned Internal Review Date",
-      "kind": "Grouping"
+      "kind": "GroupingOrMeasure",
+      "description": "Planned Internal Review Date. Optional. Column or measure."
     },
     {
       "name": "reviewCompleted",
       "displayName": "Actual Internal Review Completion",
-      "kind": "Grouping"
+      "kind": "GroupingOrMeasure",
+      "description": "Actual Internal Review Completion. Optional. Column or measure."
     },
     {
       "name": "taskCompleted",
       "displayName": "Actual Task Completion Date",
-      "kind": "Grouping"
+      "kind": "GroupingOrMeasure",
+      "description": "Actual Task Completion Date. Optional. Column or measure."
     },
     {
       "name": "reviewId",
       "displayName": "Internal Review Identifier / projectname",
-      "kind": "Grouping",
-      "requiredTypes": [
-        {
-          "text": true
-        }
-      ]
+      "kind": "GroupingOrMeasure",
+      "description": "Internal Review Identifier / projectname. Optional. Column or measure."
     },
     {
       "name": "priority",
       "displayName": "Priority Level",
-      "kind": "Grouping",
-      "requiredTypes": [
-        {
-          "text": true
-        }
-      ]
+      "kind": "GroupingOrMeasure",
+      "description": "Priority Level. Optional. Column or measure."
     }
   ],
   "dataViewMappings": [
@@ -102,51 +79,39 @@
       "conditions": [
         {
           "task": {
-            "min": 1,
             "max": 1
           },
           "startDate": {
-            "min": 1,
             "max": 1
           },
           "endDate": {
-            "min": 1,
             "max": 1
           },
           "status": {
-            "min": 0,
             "max": 1
           },
           "category": {
-            "min": 0,
             "max": 1
           },
           "owner": {
-            "min": 0,
             "max": 1
           },
           "requestor": {
-            "min": 0,
             "max": 1
           },
           "plannedReview": {
-            "min": 0,
             "max": 1
           },
           "reviewCompleted": {
-            "min": 0,
             "max": 1
           },
           "taskCompleted": {
-            "min": 0,
             "max": 1
           },
           "reviewId": {
-            "min": 0,
             "max": 1
           },
           "priority": {
-            "min": 0,
             "max": 1
           }
         }
@@ -225,9 +190,8 @@
     }
   ],
   "supportsHighlight": true,
-  "sorting": {
-    "default": {}
-  },
+  "supportsEmptyDataView": true,
+  "supportsKeyboardFocus": true,
   "objects": {
     "general": {
       "displayName": "General",

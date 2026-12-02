@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>CIA Project Gantt - local harness</title>
+<link rel="stylesheet" href="../.tmp/drop/visual.css">
+<style>body{margin:0;font-family:Segoe UI,Arial,sans-serif} #host{width:1200px;height:700px;position:relative}</style></head>
+<body><div id="host"></div>
+<script>window.powerbi={visuals:{plugins:{}}};</script>
+<script src="../.tmp/drop/visual.js"></script>
+<script>
+const GUID="CIAProjectGantt9F31A7C2B6D44E2A8C5F";
+window.__errors=[];
+window.addEventListener("error",e=>window.__errors.push(String(e.message)));
+const host={
+  createSelectionManager:()=>({select:()=>Promise.resolve([]),getSelectionIds:()=>[]}),
+  createSelectionIdBuilder:()=>({withTable:()=>({createSelectionId:()=>({getKey:()=>"k"})})}),
+};
+let visual;
+window.render=function(columns,rows){
+  const el=document.getElementById("host"); el.textContent="";
+  visual=window.powerbi.visuals.plugins[GUID].create({element:el,host});
+  const dv={metadata:{columns:[],objects:undefined},table:{columns,rows}};
+  visual.update({dataViews:[dv],viewport:{width:1200,height:700},type:2});
+  const hits=[...el.querySelectorAll("svg rect[cursor=pointer]")];
+  return {
+    rowCount:hits.length,
+    tooltips:hits.map(h=>(h.querySelector("title")||{}).textContent||""),
+    empty:(el.querySelector(".cia-empty")||{}).textContent||null,
+    kpis:el.querySelectorAll(".cia-kpi").length,
+    selects:el.querySelectorAll("select").length,
+    legend:el.querySelectorAll(".cia-legend span").length,
+    errors:window.__errors.slice()
+  };
+};
+</script></body></html>
