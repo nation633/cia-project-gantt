@@ -14,8 +14,8 @@ import Group = formattingSettings.Group;
 import Slice = formattingSettings.Slice;
 
 export const MIN_FONT = 10;
-export const DEFAULT_FONT = "Arial";
-export const DEFAULT_FONT_CSS = "Arial, 'Segoe UI', Helvetica, sans-serif";
+export const DEFAULT_FONT = "Calibri";
+export const DEFAULT_FONT_CSS = "Calibri, 'Segoe UI', Arial, sans-serif";
 /** Default dark text colour used across the visual. */
 export const TEXT_DARK = "#252423";
 
@@ -110,7 +110,7 @@ class DateFilterCard extends SimpleCard {
     rangeStart = text("rangeStart", "Custom start (yyyy-mm-dd)", "", "2026-01-01");
     rangeEnd = text("rangeEnd", "Custom end (yyyy-mm-dd)", "", "2026-12-31");
     zoomToRange = toggle("zoomToRange", "Zoom timeline to range", true);
-    showFieldFilters = toggle("showFieldFilters", "Show Team / Team Manager / Analyst / Status filters", true, "Team Manager only appears when a field is bound to the Team Manager well.");
+    showFieldFilters = toggle("showFieldFilters", "Show Team / Team Manager / Requestor / Analyst / Status filters", true, "Team Manager and Requestor only appear when a field is bound to the well and at least one row has a value.");
     showAsOf = toggle("showAsOf", "Show 'As of' date", true);
     font = fontStyle("filter");
     fontColor = color("fontColor", "Text colour", TEXT_DARK);
@@ -129,7 +129,7 @@ const COLUMN_DEFAULTS: Record<ColumnKey, { header: string; width: number; show: 
     owner: { header: "Owner", width: 110, show: true },
     status: { header: "Status", width: 110, show: true },
     days: { header: "Days", width: 64, show: true },
-    requestor: { header: "Requestor", width: 110, show: false },
+    requestor: { header: "Requestor", width: 110, show: true },
     priority: { header: "Priority", width: 80, show: false },
     start: { header: "Start", width: 100, show: false },
     end: { header: "Deadline", width: 100, show: false }
@@ -358,7 +358,7 @@ export class VisualSettings extends formattingSettings.Model {
     cards = [this.textSizes, this.dateFilter, this.columns, this.layout, this.grid, this.statusColors, this.markers, this.timeline, this.dataLabels, this.kpis, this.legend];
 }
 
-/** Resolved font: family (default Arial) and the size from the "Text sizes" card, clamped to the minimum of 10. */
+/** Resolved font: family (default Calibri) and the size from the "Text sizes" card, clamped to the minimum of 10. */
 export interface FontSpec { family: string; size: number; bold: boolean; italic: boolean; }
 export function fontSpec(f: FontStyle, size: formattingSettings.NumUpDown | number, boldOverride?: boolean): FontSpec {
     const fam = (f.family.value || "").trim();

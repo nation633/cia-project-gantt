@@ -100,7 +100,7 @@ export class Visual implements IVisual {
     private diagnostic: string | null = null;
     private notes: string[] = [];
     private hasData = false;
-    private fieldFilters: Record<string, string> = { category: "All", teamManager: "All", owner: "All", status: "All" };
+    private fieldFilters: Record<string, string> = { category: "All", teamManager: "All", requestor: "All", owner: "All", status: "All" };
     private bound = new Set<string>();
     private rangeOverride: RangeState | null = null;
     private widthOverride: Partial<Record<ColumnKey, number>> = {};
@@ -311,6 +311,7 @@ export class Visual implements IVisual {
         const visible = inRange.filter(r =>
             (this.fieldFilters.category === "All" || r.category === this.fieldFilters.category) &&
             (this.fieldFilters.teamManager === "All" || r.teamManager === this.fieldFilters.teamManager) &&
+            (this.fieldFilters.requestor === "All" || r.requestor === this.fieldFilters.requestor) &&
             (this.fieldFilters.owner === "All" || r.owner === this.fieldFilters.owner) &&
             (this.fieldFilters.status === "All" || this.effectiveStatus(r) === this.fieldFilters.status));
 
@@ -383,10 +384,12 @@ export class Visual implements IVisual {
         if (s.showFieldFilters.value) {
             const defs: [string, string, (r: TaskRow) => string][] = [
                 ["category", "Team", r => r.category], ["teamManager", "Team Manager", r => r.teamManager],
+                ["requestor", "Requestor", r => r.requestor],
                 ["owner", "Analyst", r => r.owner], ["status", "Status", r => this.effectiveStatus(r)]
             ];
             defs.forEach(([key, label, getter]) => {
-                if (key === "teamManager" && !this.bound.has("teamManager")) return;   // hidden when the field isn't bound
+                if (key === "teamManager" && !this.fieldHasValues("teamManager", r => r.teamManager)) return;
+                if (key === "requestor" && !this.fieldHasValues("requestor", r => r.requestor)) return;
                 const wrap = this.el("span", "cia-fb-field", bar);
                 const fl = this.el("label", "cia-fb-label", wrap, label);
                 this.applyFont(fl, { ...f, bold: true }, color);
@@ -394,7 +397,7 @@ export class Visual implements IVisual {
                 fsel.setAttribute("aria-label", label);
                 style(fsel);
                 const all = this.el("option", undefined, fsel, "All"); all.value = "All";
-                Array.from(new Set(this.rows.map(getter))).sort().forEach(v => { const o = this.el("option", undefined, fsel, v); o.value = v; });
+                Array.from(new Set(this.rows.map(getter).filter(v => !this.isBlank(v)))).sort().forEach(v => { const o = this.el("option", undefined, fsel, v); o.value = v; });
                 fsel.value = this.fieldFilters[key] || "All";
                 fsel.addEventListener("change", () => { this.fieldFilters[key] = fsel.value; this.render(); });
             });
@@ -402,7 +405,7 @@ export class Visual implements IVisual {
         const reset = this.el("button", "cia-fb-control cia-fb-button", bar, "Reset");
         style(reset);
         reset.addEventListener("click", () => {
-            this.fieldFilters = { category: "All", teamManager: "All", owner: "All", status: "All" };
+            this.fieldFilters = { category: "All", teamManager: "All", requestor: "All", owner: "All", status: "All" };
             this.setRange({ mode: "all", start: "", end: "" });
         });
         if (s.showAsOf.value) {
@@ -462,11 +465,24 @@ export class Visual implements IVisual {
         });
     }
 
+
+    private isBlank(v: string | undefined): boolean {
+        return !v || v === "\u2014" || !v.trim();
+    }
+    /** True when the well is bound and at least one row has a real value (not blank / em dash). */
+    private fieldHasValues(role: string, getter: (r: TaskRow) => string): boolean {
+        return this.bound.has(role) && this.rows.some(r => !this.isBlank(getter(r)));
+    }
+
     /** Visible, ordered columns with their drawn widths (fixed mode scales them to the total). */
     private columns(): { cols: Column[]; scale: number } {
         const c = this.settings.columns;
         const list = COLUMN_KEYS.map((key, i) => ({ key, i, s: c.cols[key] }))
-            .filter(x => x.s.show.value)
+            .filter(x => {
+                if (!x.s.show.value) return false;
+                if (x.key === "requestor") return this.fieldHasValues("requestor", r => r.requestor);
+                return true;
+            })
             // A column moved to position N goes before the column that sits at N by default.
             .map(x => { const o = Number(x.s.order.value) || x.i + 1; return Object.assign(x, { sortKey: o * 10 + (o !== x.i + 1 ? 0 : 5) }); })
             .sort((a, b) => a.sortKey - b.sortKey || a.i - b.i)

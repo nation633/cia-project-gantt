@@ -32,7 +32,9 @@ const SPEC = [
   ["Release checklist", -2, 2, "Testing", "Data Science", "Ayesha K.", -1, 0, null, "Low"],
   ["Cost centre mapping", -75, -35, "Completed", "Finance BI", "Lebo N.", -50, -48, -36, "Medium"],
 ];
-const rows = SPEC.map(s => ({ values: [s[0], D(s[1]), D(s[2]), s[3], s[4], s[5], "Ops desk", s[6] === null ? null : D(s[6]), s[7] === null ? null : D(s[7]), s[8] === null ? null : D(s[8]), "IR-" + s[0].slice(0, 3).toUpperCase(), s[9], ["Nomsa P.", "Ravi S."][SPEC.indexOf(s) % 2]] }));
+const REQUESTORS = ["Lerato M.", "Priya N.", "Lerato M.", "Sam K.", "Priya N.", "Sam K.", "Lerato M.", "Sam K.", "Priya N.", "Lerato M.", "Sam K.", "Priya N.", "Lerato M.", "Sam K."];
+const rows = SPEC.map((s, i) => ({ values: [s[0], D(s[1]), D(s[2]), s[3], s[4], s[5], REQUESTORS[i], s[6] === null ? null : D(s[6]), s[7] === null ? null : D(s[7]), s[8] === null ? null : D(s[8]), "IR-" + s[0].slice(0, 3).toUpperCase(), s[9], ["Nomsa P.", "Ravi S."][i % 2]] }));
+
 const columns = (measure) => ROLES.map(r => ({ displayName: NAMES[r], queryName: NAMES[r], roles: { [r]: true }, isMeasure: measure.has(r), type: { dateTime: ["startDate", "endDate", "plannedReview", "reviewCompleted", "taskCompleted"].includes(r) && !measure.has(r) } }));
 const iso = d => d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : null;
 const measureRows = rows.map(r => ({ values: r.values.map(v => v instanceof Date ? iso(v) : v) }));
@@ -59,9 +61,9 @@ ok(r.rowCount === SPEC.length, `default renders ${SPEC.length} tasks (got ${r.ro
 ok(!r.hasTitle, "no in-visual title / subtitle");
 ok(r.filterBar && r.rangeValue === "all", "filter bar shown with 'All dates'");
 ok(r.minFont >= 10, `all text >= 10px (min ${r.minFont})`);
-ok(r.fontFamilies.every(f => f === "Arial"), "default font family Arial: " + r.fontFamilies.join(","));
-ok(r.headers.slice(0, 4).map(h => h.text).join("|") === "Project / Task|Owner|Status|Days", "default columns " + r.headers.slice(0, 4).map(h => h.text).join("|"));
-ok(r.gridDividerX === 544, "grid width = sum of default widths (544): " + r.gridDividerX);
+ok(r.fontFamilies.every(f => f === "Calibri"), "default font family Calibri: " + r.fontFamilies.join(","));
+ok(r.headers.slice(0, 5).map(h => h.text).join("|") === "Project / Task|Owner|Status|Days|Requestor", "default columns " + r.headers.slice(0, 5).map(h => h.text).join("|"));
+ok(r.gridDividerX === 654, "grid width = sum of default widths incl. Requestor (654): " + r.gridDividerX);
 await shot("01_default.png");
 
 // 2. Measures (ISO text dates)
@@ -69,7 +71,7 @@ r = await render(columns(new Set(ROLES)), measureRows);
 ok(r.rowCount === SPEC.length, "measure-based (text dates) renders all tasks");
 
 // 3. Narrow & wide columns from the format pane
-r = await render(columns(new Set()), rows, { columns: { taskWidth: 110, ownerWidth: 60, statusWidth: 70, daysWidth: 40 } });
+r = await render(columns(new Set()), rows, { columns: { taskWidth: 110, ownerWidth: 60, statusWidth: 70, daysWidth: 40, requestorShow: false } });
 ok(r.gridDividerX === 280, "narrow columns: grid width 280 (" + r.gridDividerX + ")");
 await shot("02_columns_narrow.png");
 r = await render(columns(new Set()), rows, { columns: { taskWidth: 340, ownerWidth: 110, statusWidth: 110, daysWidth: 60, requestorShow: true, priorityShow: true, endShow: true, priorityOrder: 2 } });
@@ -128,17 +130,46 @@ ok(Math.min(...r.rowHeights) === 50, "row height grows with row padding (22 + 28
 // 7c. Filters: bigger, Team Manager shown when bound and hidden otherwise
 r = await render(columns(new Set()), rows);
 const fb = await page.evaluate(() => { const c = [...document.querySelectorAll(".cia-filterbar select")]; return { n: c.length, h: Math.min(...c.map(e => e.getBoundingClientRect().height)), fs: parseFloat(getComputedStyle(c[0]).fontSize), labels: [...document.querySelectorAll(".cia-fb-field label")].map(l => l.textContent) }; });
-ok(fb.labels.join("|") === "Team|Team Manager|Analyst|Status", "filters: " + fb.labels.join("|"));
+ok(fb.labels.join("|") === "Team|Team Manager|Requestor|Analyst|Status", "filters: " + fb.labels.join("|"));
 ok(fb.h >= 30 && fb.fs >= 13, `filter controls >= 30px tall / 13px font (${fb.h}px, ${fb.fs}px)`);
 await page.evaluate(() => { const sel = document.querySelectorAll(".cia-fb-field select")[1]; sel.value = "Nomsa P."; sel.dispatchEvent(new Event("change")); }); await wait(150); r = await inspect();
 ok(r.rowCount > 0 && r.rowCount < SPEC.length, "Team Manager filter narrows rows (" + r.rowCount + ")");
 const tmIdx = ROLES.indexOf("teamManager");
 r = await render(columns(new Set()).filter(c => !c.roles.teamManager), rows.map(x => ({ values: x.values.filter((_, i) => i !== tmIdx) })));
 const fb2 = await page.evaluate(() => [...document.querySelectorAll(".cia-fb-field label")].map(l => l.textContent));
-ok(fb2.join("|") === "Team|Analyst|Status", "Team Manager filter hidden when unbound: " + fb2.join("|"));
+ok(fb2.join("|") === "Team|Requestor|Analyst|Status", "Team Manager filter hidden when unbound: " + fb2.join("|"));
 r = await render(columns(new Set()), rows, { textSizes: { filterFontSize: 18 } });
 const fb3 = await page.evaluate(() => { const e = document.querySelector(".cia-filterbar select"); return [parseFloat(getComputedStyle(e).fontSize), e.getBoundingClientRect().height]; });
 ok(fb3[0] === 18 && fb3[1] >= 34, "Filter font size setting applies (18px -> height " + fb3[1] + ")");
+
+// 7e. Requestor column + filter (AND with other filters); hidden when unbound or empty
+r = await render(columns(new Set()), rows);
+ok(r.headers.some(h => h.text === "Requestor"), "Requestor column is shown by default when bound");
+await shot("08_requestor_column.png");
+const reqCount = REQUESTORS.filter(v => v === "Lerato M.").length;
+await page.evaluate(() => {
+  const lab = [...document.querySelectorAll(".cia-fb-field label")].find(l => l.textContent === "Requestor");
+  const sel = lab.parentElement.querySelector("select");
+  sel.value = "Lerato M.";
+  sel.dispatchEvent(new Event("change"));
+});
+await wait(150); r = await inspect();
+ok(r.rowCount === reqCount, "Requestor filter shows only Lerato M. rows (" + r.rowCount + " vs " + reqCount + ")");
+await shot("09_requestor_filter.png");
+// AND with date range: start from All dates + requestor, then apply past 3 months via the first select
+await page.select(".cia-filterbar select", "past3"); await wait(150); r = await inspect();
+const reqPast3 = SPEC.filter((s, i) => REQUESTORS[i] === "Lerato M." && !(s[2] < monthsAgo(3) || s[1] > 0)).length;
+ok(r.rowCount === reqPast3, "Requestor AND Past 3 months shows " + reqPast3 + " (got " + r.rowCount + ")");
+const reqIdx = ROLES.indexOf("requestor");
+r = await render(columns(new Set()).filter(c => !c.roles.requestor), rows.map(x => ({ values: x.values.filter((_, i) => i !== reqIdx) })));
+ok(!r.headers.some(h => h.text === "Requestor"), "Requestor column hidden when unbound");
+const fbReq = await page.evaluate(() => [...document.querySelectorAll(".cia-fb-field label")].map(l => l.textContent));
+ok(!fbReq.includes("Requestor") && fbReq.includes("Team Manager"), "Requestor filter hidden when unbound: " + fbReq.join("|"));
+const emptyReq = rows.map(x => ({ values: x.values.map((v, i) => i === reqIdx ? null : v) }));
+r = await render(columns(new Set()), emptyReq);
+ok(!r.headers.some(h => h.text === "Requestor"), "Requestor column hidden when every value is blank");
+const fbEmpty = await page.evaluate(() => [...document.querySelectorAll(".cia-fb-field label")].map(l => l.textContent));
+ok(!fbEmpty.includes("Requestor"), "Requestor filter hidden when every value is blank: " + fbEmpty.join("|"));
 
 // 7d. Labels: no overlaps, nothing outside the chart, overdue pill visible on every overdue task
 const overlapReport = () => page.evaluate(() => {
@@ -167,13 +198,13 @@ ok(rep.overlaps.length === 0, "no overlapping labels (default): " + JSON.stringi
 ok(rep.clipped.length === 0, "no label outside the chart area: " + JSON.stringify(rep.clipped));
 ok(rep.overdueRows >= 3 && rep.overdueRows === rep.overdueWithPill, `overdue pill on every overdue task (${rep.overdueWithPill}/${rep.overdueRows}): ` + rep.pills.join(", "));
 ok(rep.pills.some(t => /^1 day overdue$/.test(t)) || rep.pills.some(t => /^1d/.test(t)), "singular '1 day overdue' handled: " + rep.pills.join(", "));
-await shot("08_labels_default.png");
+await shot("10_labels_default.png");
 for (const [name, w, h] of [["narrow", 760, 620], ["wide", 1600, 700]]) {
   r = await render(columns(new Set()), rows, { dataLabels: { content: "dates" } }, { width: w, height: h });
   rep = await overlapReport();
   ok(rep.overlaps.length === 0 && rep.clipped.length === 0, `${name} (${w}px, dates labels): no overlaps ${JSON.stringify(rep.overlaps)} / clipped ${JSON.stringify(rep.clipped)}`);
   ok(rep.overdueRows === rep.overdueWithPill, `${name}: overdue pill on every overdue task (${rep.overdueWithPill}/${rep.overdueRows})`);
-  await shot("09_labels_" + name + ".png");
+  await shot("11_labels_" + name + ".png");
 }
 r = await render(columns(new Set()), rows, { dataLabels: { show: false } });
 const nolab = await page.evaluate(() => [...document.querySelectorAll(".cia-body g[clip-path] text")].filter(t => /^\d+%$/.test(t.textContent)).length);

@@ -47,7 +47,7 @@
       "name": "requestor",
       "displayName": "Requestor",
       "kind": "GroupingOrMeasure",
-      "description": "Requestor. Optional. Column or measure."
+      "description": "Requestor. Optional. Column or measure. Shown as a grid column and a Requestor filter when bound and at least one row has a value."
     },
     {
       "name": "plannedReview",
@@ -400,7 +400,7 @@
             "enumeration": [
               {
                 "value": "truncate",
-                "displayName": "Truncate with …"
+                "displayName": "Truncate with \u2026"
               },
               {
                 "value": "wrap",
@@ -1312,7 +1312,7 @@
               },
               {
                 "value": "dates",
-                "displayName": "Start – end dates"
+                "displayName": "Start \u2013 end dates"
               },
               {
                 "value": "end",
