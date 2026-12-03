@@ -1,17 +1,17 @@
 {
   "visual": {
     "name": "CIAProjectGantt",
-    "displayName": "CIA Project Gantt",
+    "displayName": "CIA Project Gantt by Abenathi",
     "guid": "CIAProjectGantt9F31A7C2B6D44E2A8C5F",
     "visualClassName": "Visual",
-    "version": "1.3.0.0",
+    "version": "1.3.1.0",
     "description": "Interactive project delivery timeline with progress shading, KPI cards and review/completion milestones.",
     "supportUrl": "https://learn.microsoft.com/power-bi/developer/visuals/",
     "gitHubUrl": "https://github.com/nation633/cia-project-gantt"
   },
   "apiVersion": "5.11.0",
   "author": {
-    "name": "CIA Project Gantt",
+    "name": "Abenathi",
     "email": "56834716+nation633@users.noreply.github.com"
   },
   "assets": {

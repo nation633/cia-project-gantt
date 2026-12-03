@@ -1,13 +1,13 @@
-# CIA Project Gantt v1.0
+# CIA Project Gantt by Abenathi
 
 A Power BI custom visual source project for the CIA Sales Request delivery overview.
 
 
 ## Packaged visual
 
-A prebuilt `.pbiviz` for Power BI Desktop is attached to the [v1.3.0.0 release](https://github.com/nation633/cia-project-gantt/releases/tag/v1.3.0.0) and also kept in `packages/`. Import it with **Visualizations > ... > Import a visual from a file**.
+A prebuilt `.pbiviz` for Power BI Desktop is attached to the [v1.3.1.0 release](https://github.com/nation633/cia-project-gantt/releases/tag/v1.3.1.0) and also kept in `packages/`. Import it with **Visualizations > ... > Import a visual from a file**.
 
-## Format pane (v1.3.0.0)
+## Format pane (v1.3.1.0)
 
 Every text size has a minimum of 10 (the format pane rejects smaller values and the visual clamps them). The default font family is Calibri. Default sizes come from the Text sizes card (row text 13, headers 12, data labels 11, and so on).
 
@@ -56,6 +56,7 @@ Date wells accept a date column (choose the plain date field, not *Date Hierarch
 
 ## Changelog
 
+- **1.3.1.0**: Visualizations pane name is now **CIA Project Gantt by Abenathi**.
 - **1.3.0.0**: Requestor is a grid column (width, show/hide, order, header, alignment, drag-resize) and a filter on the in-visual filter bar, combined with the date range and the other field filters. The column and filter hide when the field is unbound or empty. Default font family is Calibri again (minimum size 10, 1.2 default sizes kept).
 - **1.1.0.0 (readability update)**: new *Text sizes* card; Arial and dark text by default; row height adapts to bar height, text size and row padding (defaults 36px rows, 22px bars, 13px row text, 11px labels); data labels placed inside the bar when they fit (auto contrast), else right of the bar, with collision detection (hidden labels stay in the tooltip); milestone labels are small pills placed only where free; every overdue task gets a dotted overdue line and an "N days overdue" pill; Team Manager well + filter (hidden when unbound); larger filter controls with a Filter font size setting.
 - **1.1.0.0**: full format pane (formatting model) for colours, fonts (min 10, default Calibri), column widths/order/visibility, layout, timeline, markers, data labels, KPI cards and legend. Drag-to-resize columns. In-visual date range filter (All / Past 3 months / Past 6 months / Custom) that is saved in the report. Removed the in-visual title and subtitle. Ported robust date parsing, date-hierarchy handling and diagnostics.
