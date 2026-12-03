@@ -1,12 +1,15 @@
-.cia-gantt { color: #263238; width: 100%; height: 100%; overflow: hidden; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; }
+.cia-gantt { color: #252423; font-family: Arial, "Segoe UI", Helvetica, sans-serif; width: 100%; height: 100%; overflow: hidden; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; }
 .cia-gantt * { box-sizing: border-box; }
-.cia-filterbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px; border: 1px solid #D7E0DC; border-radius: 6px; flex: 0 0 auto; }
-.cia-fb-control { border: 1px solid #D7E0DC; border-radius: 5px; padding: 2px 6px; background: #FFFFFF; }
-.cia-fb-button { cursor: pointer; }
+.cia-filterbar { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 8px 10px; border: 1.5px solid #7C9A8D; border-radius: 6px; flex: 0 0 auto; }
+.cia-fb-field { display: inline-flex; align-items: center; gap: 6px; }
+.cia-fb-control { border: 1.5px solid #7C9A8D; border-radius: 5px; padding: 2px 8px; background: #FFFFFF; max-width: 220px; }
+.cia-fb-control:hover, .cia-fb-control:focus { border-color: #006341; outline: none; }
+.cia-fb-button { cursor: pointer; font-weight: 700; background: #E3EEE9; padding: 2px 14px; }
 .cia-fb-sep { opacity: 0.8; }
-.cia-fb-asof { white-space: nowrap; opacity: 0.85; }
-.cia-kpis { display: grid; grid-template-columns: repeat(4, minmax(95px, 1fr)); gap: 7px; flex: 0 0 auto; }
-.cia-kpi { border: 1px solid #DCE7E2; border-radius: 7px; padding: 6px 9px; display: flex; gap: 8px; align-items: center; min-width: 0; }
+.cia-fb-label { white-space: nowrap; }
+.cia-fb-asof { white-space: nowrap; }
+.cia-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 7px; flex: 0 0 auto; }
+.cia-kpi { border: 1px solid #B9CCC3; border-radius: 7px; padding: 6px 9px; display: flex; gap: 8px; align-items: center; min-width: 0; }
 .cia-kpi-icon { border-radius: 6px; display: flex; align-items: center; justify-content: center; font-weight: 700; flex: 0 0 auto; }
 .cia-kpi-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cia-kpi-value { font-weight: 700; line-height: 1.1; }

@@ -38,6 +38,12 @@
       "description": "Owner / Analyst Name. Optional. Column or measure."
     },
     {
+      "name": "teamManager",
+      "displayName": "Team Manager",
+      "kind": "GroupingOrMeasure",
+      "description": "Team Manager. Optional. Column or measure. Adds a Team Manager filter to the filter bar when bound."
+    },
+    {
       "name": "requestor",
       "displayName": "Requestor",
       "kind": "GroupingOrMeasure",
@@ -96,6 +102,9 @@
           "owner": {
             "max": 1
           },
+          "teamManager": {
+            "max": 1
+          },
           "requestor": {
             "max": 1
           },
@@ -151,6 +160,11 @@
             },
             {
               "for": {
+                "in": "teamManager"
+              }
+            },
+            {
+              "for": {
                 "in": "requestor"
               }
             },
@@ -193,6 +207,66 @@
   "supportsEmptyDataView": true,
   "supportsKeyboardFocus": true,
   "objects": {
+    "textSizes": {
+      "displayName": "Text sizes",
+      "properties": {
+        "rowFontSize": {
+          "type": {
+            "numeric": true
+          }
+        },
+        "groupFontSize": {
+          "type": {
+            "numeric": true
+          }
+        },
+        "headerFontSize": {
+          "type": {
+            "numeric": true
+          }
+        },
+        "axisFontSize": {
+          "type": {
+            "numeric": true
+          }
+        },
+        "dataLabelFontSize": {
+          "type": {
+            "numeric": true
+          }
+        },
+        "markerLabelFontSize": {
+          "type": {
+            "numeric": true
+          }
+        },
+        "overdueFontSize": {
+          "type": {
+            "numeric": true
+          }
+        },
+        "kpiLabelFontSize": {
+          "type": {
+            "numeric": true
+          }
+        },
+        "kpiValueFontSize": {
+          "type": {
+            "numeric": true
+          }
+        },
+        "filterFontSize": {
+          "type": {
+            "numeric": true
+          }
+        },
+        "legendFontSize": {
+          "type": {
+            "numeric": true
+          }
+        }
+      }
+    },
     "dateFilter": {
       "displayName": "Date range filter",
       "properties": {
@@ -252,13 +326,6 @@
           "type": {
             "formatting": {
               "fontFamily": true
-            }
-          }
-        },
-        "filterFontSize": {
-          "type": {
-            "formatting": {
-              "fontSize": true
             }
           }
         },
@@ -661,6 +728,11 @@
             "numeric": true
           }
         },
+        "rowPadding": {
+          "type": {
+            "numeric": true
+          }
+        },
         "barHeight": {
           "type": {
             "numeric": true
@@ -698,13 +770,6 @@
             }
           }
         },
-        "headerFontSize": {
-          "type": {
-            "formatting": {
-              "fontSize": true
-            }
-          }
-        },
         "headerBold": {
           "type": {
             "bool": true
@@ -737,13 +802,6 @@
           "type": {
             "formatting": {
               "fontFamily": true
-            }
-          }
-        },
-        "rowFontSize": {
-          "type": {
-            "formatting": {
-              "fontSize": true
             }
           }
         },
@@ -812,13 +870,6 @@
           "type": {
             "formatting": {
               "fontFamily": true
-            }
-          }
-        },
-        "groupFontSize": {
-          "type": {
-            "formatting": {
-              "fontSize": true
             }
           }
         },
@@ -1049,6 +1100,11 @@
             "bool": true
           }
         },
+        "showOverdueLabel": {
+          "type": {
+            "bool": true
+          }
+        },
         "overdueColor": {
           "type": {
             "fill": {
@@ -1072,13 +1128,6 @@
           "type": {
             "formatting": {
               "fontFamily": true
-            }
-          }
-        },
-        "markerLabelFontSize": {
-          "type": {
-            "formatting": {
-              "fontSize": true
             }
           }
         },
@@ -1153,13 +1202,6 @@
           "type": {
             "formatting": {
               "fontFamily": true
-            }
-          }
-        },
-        "axisFontSize": {
-          "type": {
-            "formatting": {
-              "fontSize": true
             }
           }
         },
@@ -1301,6 +1343,11 @@
             ]
           }
         },
+        "autoContrast": {
+          "type": {
+            "bool": true
+          }
+        },
         "color": {
           "type": {
             "fill": {
@@ -1323,13 +1370,6 @@
           "type": {
             "formatting": {
               "fontFamily": true
-            }
-          }
-        },
-        "labelFontSize": {
-          "type": {
-            "formatting": {
-              "fontSize": true
             }
           }
         },
@@ -1360,13 +1400,6 @@
             }
           }
         },
-        "kpiLabelFontSize": {
-          "type": {
-            "formatting": {
-              "fontSize": true
-            }
-          }
-        },
         "kpiLabelBold": {
           "type": {
             "bool": true
@@ -1375,11 +1408,6 @@
         "kpiLabelItalic": {
           "type": {
             "bool": true
-          }
-        },
-        "valueFontSize": {
-          "type": {
-            "numeric": true
           }
         },
         "labelColor": {
@@ -1437,13 +1465,6 @@
           "type": {
             "formatting": {
               "fontFamily": true
-            }
-          }
-        },
-        "legendFontSize": {
-          "type": {
-            "formatting": {
-              "fontSize": true
             }
           }
         },

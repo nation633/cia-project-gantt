@@ -1,6 +1,6 @@
 /*
  *  CIA Project Gantt - format pane model (formatting model API).
- *  Every text size has a minimum of 10 (validators here, clamped again in code).
+ *  All text sizes live in the "Text sizes" card (min 10, clamped again in code); font cards only hold family / bold / italic.
  */
 "use strict";
 
@@ -14,8 +14,10 @@ import Group = formattingSettings.Group;
 import Slice = formattingSettings.Slice;
 
 export const MIN_FONT = 10;
-export const DEFAULT_FONT = "Calibri";
-export const DEFAULT_FONT_CSS = "Calibri, 'Segoe UI', Arial, sans-serif";
+export const DEFAULT_FONT = "Arial";
+export const DEFAULT_FONT_CSS = "Arial, 'Segoe UI', Helvetica, sans-serif";
+/** Default dark text colour used across the visual. */
+export const TEXT_DARK = "#252423";
 
 function range(min: number, max: number): powerbi.visuals.NumUpDownFormat {
     return { minValue: { type: powerbi.visuals.ValidatorType.Min, value: min }, maxValue: { type: powerbi.visuals.ValidatorType.Max, value: max } };
@@ -35,16 +37,18 @@ function text(name: string, displayName: string, value: string, placeholder = ""
 function dropdown(name: string, displayName: string, items: powerbi.IEnumMember[], index = 0, description?: string): formattingSettings.ItemDropdown {
     return new formattingSettings.ItemDropdown({ name, displayName, items, value: items[index], description });
 }
-/** Font control: family + size (min 10) + optional bold/italic. Property names are prefixed so several fit in one card. */
-function font(prefix: string, displayName: string, size = MIN_FONT, bold = false): formattingSettings.FontControl {
-    return new formattingSettings.FontControl({
-        name: prefix + "Font",
-        displayName,
-        fontFamily: new formattingSettings.FontPicker({ name: prefix + "FontFamily", value: DEFAULT_FONT }),
-        fontSize: new formattingSettings.NumUpDown({ name: prefix + "FontSize", value: size, options: range(MIN_FONT, 40) }),
-        bold: new formattingSettings.ToggleSwitch({ name: prefix + "Bold", value: bold }),
-        italic: new formattingSettings.ToggleSwitch({ name: prefix + "Italic", value: false })
-    });
+/** Font style (family + bold + italic). Sizes are set in the "Text sizes" card so they are easy to find. */
+export interface FontStyle {
+    family: formattingSettings.FontPicker;
+    bold: formattingSettings.ToggleSwitch;
+    italic: formattingSettings.ToggleSwitch;
+    slices: Slice[];
+}
+function fontStyle(prefix: string, bold = false): FontStyle {
+    const family = new formattingSettings.FontPicker({ name: prefix + "FontFamily", displayName: "Font family", value: DEFAULT_FONT });
+    const b = toggle(prefix + "Bold", "Bold", bold);
+    const i = toggle(prefix + "Italic", "Italic", false);
+    return { family, bold: b, italic: i, slices: [family, b, i] };
 }
 
 export const RANGE_ITEMS: powerbi.IEnumMember[] = [
@@ -85,7 +89,7 @@ const LABEL_CONTENT: powerbi.IEnumMember[] = [
     { value: "status", displayName: "Status" }
 ];
 const LABEL_POSITIONS: powerbi.IEnumMember[] = [
-    { value: "inside", displayName: "Inside bar" },
+    { value: "inside", displayName: "Inside bar (moves outside if it does not fit)" },
     { value: "right", displayName: "Right of bar" }
 ];
 const LEGEND_POSITIONS: powerbi.IEnumMember[] = [
@@ -106,29 +110,29 @@ class DateFilterCard extends SimpleCard {
     rangeStart = text("rangeStart", "Custom start (yyyy-mm-dd)", "", "2026-01-01");
     rangeEnd = text("rangeEnd", "Custom end (yyyy-mm-dd)", "", "2026-12-31");
     zoomToRange = toggle("zoomToRange", "Zoom timeline to range", true);
-    showFieldFilters = toggle("showFieldFilters", "Show Team / Analyst / Status filters", true);
+    showFieldFilters = toggle("showFieldFilters", "Show Team / Team Manager / Analyst / Status filters", true, "Team Manager only appears when a field is bound to the Team Manager well.");
     showAsOf = toggle("showAsOf", "Show 'As of' date", true);
-    font = font("filter", "Font", MIN_FONT);
-    fontColor = color("fontColor", "Text colour", "#42534D");
+    font = fontStyle("filter");
+    fontColor = color("fontColor", "Text colour", TEXT_DARK);
     background = color("background", "Background", "#FFFFFF");
-    controlBorder = color("controlBorder", "Control border", "#D7E0DC");
+    controlBorder = color("controlBorder", "Control border", "#7C9A8D");
     name = "dateFilter";
     displayName = "Date range filter";
-    slices: Slice[] = [this.rangeMode, this.rangeStart, this.rangeEnd, this.zoomToRange, this.showFieldFilters, this.showAsOf, this.font, this.fontColor, this.background, this.controlBorder];
+    slices: Slice[] = [this.rangeMode, this.rangeStart, this.rangeEnd, this.zoomToRange, this.showFieldFilters, this.showAsOf, ...this.font.slices, this.fontColor, this.background, this.controlBorder];
 }
 
 /* ---------------- Columns ---------------- */
 export const COLUMN_KEYS = ["task", "owner", "status", "days", "requestor", "priority", "start", "end"] as const;
 export type ColumnKey = typeof COLUMN_KEYS[number];
 const COLUMN_DEFAULTS: Record<ColumnKey, { header: string; width: number; show: boolean }> = {
-    task: { header: "Project / Task", width: 200, show: true },
-    owner: { header: "Owner", width: 80, show: true },
-    status: { header: "Status", width: 90, show: true },
-    days: { header: "Days", width: 50, show: true },
-    requestor: { header: "Requestor", width: 90, show: false },
-    priority: { header: "Priority", width: 70, show: false },
-    start: { header: "Start", width: 80, show: false },
-    end: { header: "Deadline", width: 80, show: false }
+    task: { header: "Project / Task", width: 260, show: true },
+    owner: { header: "Owner", width: 110, show: true },
+    status: { header: "Status", width: 110, show: true },
+    days: { header: "Days", width: 64, show: true },
+    requestor: { header: "Requestor", width: 110, show: false },
+    priority: { header: "Priority", width: 80, show: false },
+    start: { header: "Start", width: 100, show: false },
+    end: { header: "Deadline", width: 100, show: false }
 };
 export interface ColumnSlices {
     show: formattingSettings.ToggleSwitch;
@@ -153,10 +157,10 @@ const COLUMN_GROUP_NAMES: Record<ColumnKey, string> = {
 };
 class ColumnsCard extends CompositeCard {
     widthMode = dropdown("widthMode", "Grid width", WIDTH_MODES, 0);
-    gridWidth = num("gridWidth", "Fixed grid width (px)", 420, 0, 2000, "Used when Grid width = Fixed. Set 0 to hide the grid.");
+    gridWidth = num("gridWidth", "Fixed grid width (px)", 560, 0, 2000, "Used when Grid width = Fixed. Set 0 to hide the grid.");
     allowResize = toggle("allowResize", "Drag column borders to resize", true, "Drag the header borders on the visual; the width is saved to the report.");
     taskOverflow = dropdown("taskOverflow", "Long task names", OVERFLOW_ITEMS, 0);
-    cellPadding = num("cellPadding", "Cell padding (px)", 6, 0, 30);
+    cellPadding = num("cellPadding", "Cell padding (px)", 8, 0, 30);
     cols: Record<ColumnKey, ColumnSlices> = COLUMN_KEYS.reduce((acc, k, i) => { acc[k] = columnSlices(k, i); return acc; }, {} as Record<ColumnKey, ColumnSlices>);
     name = "columns";
     displayName = "Columns";
@@ -168,20 +172,20 @@ class ColumnsCard extends CompositeCard {
 
 /* ---------------- Grid & rows ---------------- */
 class GridCard extends CompositeCard {
-    headerFont = font("header", "Font", MIN_FONT, true);
-    headerColor = color("headerColor", "Text colour", "#52635C");
-    headerBackground = color("headerBackground", "Background", "#F3F6F4");
-    rowFont = font("row", "Font", MIN_FONT);
-    rowColor = color("rowColor", "Text colour", "#34463F");
+    headerFont = fontStyle("header", true);
+    headerColor = color("headerColor", "Text colour", TEXT_DARK);
+    headerBackground = color("headerBackground", "Background", "#E3EEE9");
+    rowFont = fontStyle("row");
+    rowColor = color("rowColor", "Text colour", TEXT_DARK);
     rowBackground = color("rowBackground", "Background", "#FFFFFF");
     banding = toggle("banding", "Row banding", true);
     bandColor = color("bandColor", "Banding colour", "#F7FAF8");
     showRowLines = toggle("showRowLines", "Row lines", true);
     rowLineColor = color("rowLineColor", "Row line colour", "#EDF1EF");
     showGroups = toggle("showGroups", "Group by Category / Team", true);
-    groupFont = font("group", "Font", MIN_FONT, true);
-    groupColor = color("groupColor", "Text colour", "#315B4D");
-    groupBackground = color("groupBackground", "Background", "#E8F1ED");
+    groupFont = fontStyle("group", true);
+    groupColor = color("groupColor", "Text colour", "#004B32");
+    groupBackground = color("groupBackground", "Background", "#D5E5DC");
     background = color("background", "Visual background", "#F7F9F8");
     gridBackground = color("gridBackground", "Grid (left) background", "#FBFCFB");
     borderColor = color("borderColor", "Grid / timeline divider", "#DCE5E0");
@@ -190,24 +194,43 @@ class GridCard extends CompositeCard {
     name = "grid";
     displayName = "Grid, rows & background";
     groups: Group[] = [
-        new Group({ name: "gridHeader", displayName: "Column headers", slices: [this.headerFont, this.headerColor, this.headerBackground] }),
-        new Group({ name: "gridRows", displayName: "Rows", slices: [this.rowFont, this.rowColor, this.rowBackground, this.banding, this.bandColor, this.showRowLines, this.rowLineColor] }),
-        new Group({ name: "gridGroups", displayName: "Group rows", slices: [this.showGroups, this.groupFont, this.groupColor, this.groupBackground] }),
+        new Group({ name: "gridHeader", displayName: "Column headers", slices: [...this.headerFont.slices, this.headerColor, this.headerBackground] }),
+        new Group({ name: "gridRows", displayName: "Rows", slices: [...this.rowFont.slices, this.rowColor, this.rowBackground, this.banding, this.bandColor, this.showRowLines, this.rowLineColor] }),
+        new Group({ name: "gridGroups", displayName: "Group rows", slices: [this.showGroups, ...this.groupFont.slices, this.groupColor, this.groupBackground] }),
         new Group({ name: "gridBorders", displayName: "Borders & background", slices: [this.background, this.gridBackground, this.borderColor, this.showBorder, this.outerBorderColor] })
     ];
 }
 
 /* ---------------- Layout ---------------- */
 class LayoutCard extends SimpleCard {
-    rowHeight = num("rowHeight", "Row height (px)", 30, 18, 120);
-    barHeight = num("barHeight", "Bar height (px)", 13, 4, 60);
-    groupRowHeight = num("groupRowHeight", "Group row height (px)", 24, 16, 80);
+    rowHeight = num("rowHeight", "Minimum row height (px)", 36, 18, 160, "Rows grow automatically so the bar, the text and the row padding always fit.");
+    rowPadding = num("rowPadding", "Row padding, top and bottom (px)", 7, 0, 40, "Space above and below the bar and the row text. Row height = max(minimum row height, bar or text height + 2 x padding).");
+    barHeight = num("barHeight", "Bar height (px)", 22, 4, 80);
+    groupRowHeight = num("groupRowHeight", "Group row height (px)", 28, 16, 100);
     padding = num("padding", "Outer padding (px)", 10, 0, 40);
     minTimelineWidth = num("minTimelineWidth", "Minimum timeline width (px)", 500, 100, 4000);
     barRadius = num("barRadius", "Bar corner radius", 3, 0, 20);
     name = "layout";
     displayName = "Layout";
-    slices: Slice[] = [this.rowHeight, this.barHeight, this.groupRowHeight, this.padding, this.minTimelineWidth, this.barRadius];
+    slices: Slice[] = [this.rowHeight, this.rowPadding, this.barHeight, this.groupRowHeight, this.padding, this.minTimelineWidth, this.barRadius];
+}
+
+/* ---------------- Text sizes (one place for every size) ---------------- */
+class TextSizesCard extends SimpleCard {
+    rowFontSize = num("rowFontSize", "Row text size (task, team, analyst, other columns)", 13, MIN_FONT, 40, "Size of the text in every grid row.");
+    groupFontSize = num("groupFontSize", "Group row text size", 13, MIN_FONT, 40);
+    headerFontSize = num("headerFontSize", "Column header text size", 12, MIN_FONT, 40);
+    axisFontSize = num("axisFontSize", "Timeline axis text size (months, weeks, TODAY)", 12, MIN_FONT, 40);
+    dataLabelFontSize = num("dataLabelFontSize", "Data label text size", 11, MIN_FONT, 40);
+    markerLabelFontSize = num("markerLabelFontSize", "Marker label text size", 11, MIN_FONT, 40);
+    overdueFontSize = num("overdueFontSize", "Overdue days label text size", 11, MIN_FONT, 40);
+    kpiLabelFontSize = num("kpiLabelFontSize", "KPI card label size", 12, MIN_FONT, 40);
+    kpiValueFontSize = num("kpiValueFontSize", "KPI card value size", 22, MIN_FONT, 80);
+    filterFontSize = num("filterFontSize", "Filter font size (Team, Team Manager, Analyst, Status, dates)", 13, MIN_FONT, 40, "Text size of every slicer / filter in the filter bar. Control height grows with it (about 30px at 13).");
+    legendFontSize = num("legendFontSize", "Legend text size", 12, MIN_FONT, 40);
+    name = "textSizes";
+    displayName = "Text sizes";
+    slices: Slice[] = [this.rowFontSize, this.groupFontSize, this.headerFontSize, this.axisFontSize, this.dataLabelFontSize, this.markerLabelFontSize, this.overdueFontSize, this.kpiLabelFontSize, this.kpiValueFontSize, this.filterFontSize, this.legendFontSize];
 }
 
 /* ---------------- Status colours ---------------- */
@@ -247,33 +270,34 @@ class MarkersCard extends SimpleCard {
     taskDoneColor = color("taskDoneColor", "Task completed colour", "#426B5B");
     showOverdue = toggle("showOverdue", "Overdue extension", true);
     overdueColor = color("overdueColor", "Overdue extension colour", "#D65B60");
-    markerSize = num("markerSize", "Marker size (px)", 5, 2, 20);
+    showOverdueLabel = toggle("showOverdueLabel", "Overdue days label ('N days overdue')", true, "Pill on the dotted overdue line showing how many days the task is past its deadline.");
+    markerSize = num("markerSize", "Marker size (px)", 6, 2, 20);
     showLabels = toggle("showLabels", "Marker labels", true);
-    labelFont = font("markerLabel", "Label font", MIN_FONT);
+    labelFont = fontStyle("markerLabel");
     name = "markers";
     displayName = "Milestones & markers";
-    slices: Slice[] = [this.showDeadline, this.deadlineColor, this.showPlannedReview, this.plannedReviewColor, this.showReviewDone, this.reviewDoneColor, this.showTaskDone, this.taskDoneColor, this.showOverdue, this.overdueColor, this.markerSize, this.showLabels, this.labelFont];
+    slices: Slice[] = [this.showDeadline, this.deadlineColor, this.showPlannedReview, this.plannedReviewColor, this.showReviewDone, this.reviewDoneColor, this.showTaskDone, this.taskDoneColor, this.showOverdue, this.showOverdueLabel, this.overdueColor, this.markerSize, this.showLabels, ...this.labelFont.slices];
 }
 
 /* ---------------- Timeline ---------------- */
 class TimelineCard extends CompositeCard {
     monthFormat = dropdown("monthFormat", "Month label format", MONTH_FORMATS, 0);
     weekFormat = dropdown("weekFormat", "Week label format", WEEK_FORMATS, 1);
-    axisFont = font("axis", "Font", MIN_FONT, true);
-    axisColor = color("axisColor", "Text colour", "#52635C");
-    axisBackground = color("axisBackground", "Header background", "#F3F6F4");
+    axisFont = fontStyle("axis", true);
+    axisColor = color("axisColor", "Text colour", TEXT_DARK);
+    axisBackground = color("axisBackground", "Header background", "#E3EEE9");
     padDays = num("padDays", "Padding either side (days)", 7, 0, 120);
     showToday = toggle("showToday", "Today line", true);
-    todayColor = color("todayColor", "Today line colour", "#547D70");
+    todayColor = color("todayColor", "Today line colour", "#006341");
     showTodayLabel = toggle("showTodayLabel", "TODAY label", true);
     showMonthLines = toggle("showMonthLines", "Month gridlines", true);
-    monthLineColor = color("monthLineColor", "Month gridline colour", "#E6ECE8");
+    monthLineColor = color("monthLineColor", "Month gridline colour", "#CFDAD5");
     showWeekLines = toggle("showWeekLines", "Week gridlines", true);
-    weekLineColor = color("weekLineColor", "Week gridline colour", "#F0F3F1");
+    weekLineColor = color("weekLineColor", "Week gridline colour", "#E8EEEB");
     name = "timeline";
     displayName = "Timeline";
     groups: Group[] = [
-        new Group({ name: "timelineAxis", displayName: "Axis", slices: [this.monthFormat, this.weekFormat, this.axisFont, this.axisColor, this.axisBackground, this.padDays] }),
+        new Group({ name: "timelineAxis", displayName: "Axis", slices: [this.monthFormat, this.weekFormat, ...this.axisFont.slices, this.axisColor, this.axisBackground, this.padDays] }),
         new Group({ name: "timelineToday", displayName: "Today line", slices: [this.showToday, this.todayColor, this.showTodayLabel] }),
         new Group({ name: "timelineGridlines", displayName: "Gridlines", slices: [this.showMonthLines, this.monthLineColor, this.showWeekLines, this.weekLineColor] })
     ];
@@ -285,26 +309,26 @@ class DataLabelsCard extends SimpleCard {
     topLevelSlice = this.show;
     content = dropdown("content", "Content", LABEL_CONTENT, 0);
     position = dropdown("position", "Position", LABEL_POSITIONS, 0);
-    color = color("color", "Colour (inside)", "#FFFFFF");
-    outsideColor = color("outsideColor", "Colour (right of bar)", "#34463F");
-    font = font("label", "Font", MIN_FONT, true);
+    autoContrast = toggle("autoContrast", "Auto contrast inside labels", true, "White text on dark bars, dark text on light bars or on the light remaining-time tint.");
+    color = color("color", "Colour (inside, when auto contrast is off)", "#FFFFFF");
+    outsideColor = color("outsideColor", "Colour (outside bar)", TEXT_DARK);
+    font = fontStyle("label", true);
     name = "dataLabels";
     displayName = "Data labels";
-    slices: Slice[] = [this.content, this.position, this.color, this.outsideColor, this.font];
+    slices: Slice[] = [this.content, this.position, this.autoContrast, this.color, this.outsideColor, ...this.font.slices];
 }
 
 /* ---------------- KPI cards ---------------- */
 class KpiCard extends SimpleCard {
     show = toggle("show", "Show KPI cards", true);
     topLevelSlice = this.show;
-    labelFont = font("kpiLabel", "Label font", MIN_FONT);
-    valueFontSize = num("valueFontSize", "Value text size", 18, MIN_FONT, 60);
-    labelColor = color("labelColor", "Label colour", "#60716B");
+    labelFont = fontStyle("kpiLabel");
+    labelColor = color("labelColor", "Label colour", "#3B4742");
     background = color("background", "Card background", "#FFFFFF");
     borderColor = color("borderColor", "Card border", "#DCE7E2");
     name = "kpis";
     displayName = "KPI cards";
-    slices: Slice[] = [this.labelFont, this.valueFontSize, this.labelColor, this.background, this.borderColor];
+    slices: Slice[] = [...this.labelFont.slices, this.labelColor, this.background, this.borderColor];
 }
 
 /* ---------------- Legend ---------------- */
@@ -312,14 +336,15 @@ class LegendCard extends SimpleCard {
     show = toggle("show", "Show legend", true);
     topLevelSlice = this.show;
     position = dropdown("position", "Position", LEGEND_POSITIONS, 0);
-    font = font("legend", "Font", MIN_FONT);
-    color = color("color", "Text colour", "#64736D");
+    font = fontStyle("legend");
+    color = color("color", "Text colour", "#3B4742");
     name = "legend";
     displayName = "Legend";
-    slices: Slice[] = [this.position, this.font, this.color];
+    slices: Slice[] = [this.position, ...this.font.slices, this.color];
 }
 
 export class VisualSettings extends formattingSettings.Model {
+    textSizes = new TextSizesCard();
     dateFilter = new DateFilterCard();
     columns = new ColumnsCard();
     layout = new LayoutCard();
@@ -330,17 +355,18 @@ export class VisualSettings extends formattingSettings.Model {
     dataLabels = new DataLabelsCard();
     kpis = new KpiCard();
     legend = new LegendCard();
-    cards = [this.dateFilter, this.columns, this.layout, this.grid, this.statusColors, this.markers, this.timeline, this.dataLabels, this.kpis, this.legend];
+    cards = [this.textSizes, this.dateFilter, this.columns, this.layout, this.grid, this.statusColors, this.markers, this.timeline, this.dataLabels, this.kpis, this.legend];
 }
 
-/** Resolved font: family (default Calibri) and size clamped to the minimum of 10. */
+/** Resolved font: family (default Arial) and the size from the "Text sizes" card, clamped to the minimum of 10. */
 export interface FontSpec { family: string; size: number; bold: boolean; italic: boolean; }
-export function fontSpec(f: formattingSettings.FontControl): FontSpec {
-    const fam = (f.fontFamily.value || "").trim();
+export function fontSpec(f: FontStyle, size: formattingSettings.NumUpDown | number, boldOverride?: boolean): FontSpec {
+    const fam = (f.family.value || "").trim();
+    const raw = typeof size === "number" ? size : Number(size.value);
     return {
         family: !fam || fam === DEFAULT_FONT ? DEFAULT_FONT_CSS : (fam.indexOf(",") >= 0 ? fam : fam + ", " + DEFAULT_FONT_CSS),
-        size: Math.max(MIN_FONT, Number(f.fontSize.value) || MIN_FONT),
-        bold: !!(f.bold && f.bold.value),
+        size: Math.max(MIN_FONT, raw || MIN_FONT),
+        bold: boldOverride !== undefined ? boldOverride : !!(f.bold && f.bold.value),
         italic: !!(f.italic && f.italic.value)
     };
 }

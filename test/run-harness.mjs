@@ -11,8 +11,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const shotDir = process.argv[2] || path.join(here, "screenshots");
 fs.mkdirSync(shotDir, { recursive: true });
 
-const ROLES = ["task", "startDate", "endDate", "status", "category", "owner", "requestor", "plannedReview", "reviewCompleted", "taskCompleted", "reviewId", "priority"];
-const NAMES = { task: "Project Name", startDate: "Date Received", endDate: "Business Deadline", status: "Status_1", category: "Team", owner: "Analyst Name", requestor: "Requestor", plannedReview: "Internal Review Date", reviewCompleted: "internal Review", taskCompleted: "Date Completed", reviewId: "projectname", priority: "Priority Level" };
+const ROLES = ["task", "startDate", "endDate", "status", "category", "owner", "requestor", "plannedReview", "reviewCompleted", "taskCompleted", "reviewId", "priority", "teamManager"];
+const NAMES = { task: "Project Name", startDate: "Date Received", endDate: "Business Deadline", status: "Status_1", category: "Team", owner: "Analyst Name", requestor: "Requestor", plannedReview: "Internal Review Date", reviewCompleted: "internal Review", taskCompleted: "Date Completed", reviewId: "projectname", priority: "Priority Level", teamManager: "Team Manager" };
 const today = new Date(); today.setHours(0, 0, 0, 0);
 const D = (offsetDays) => new Date(today.getTime() + offsetDays * 86400000);
 // [task, startOffset, endOffset, status, team, owner, plannedReviewOffset, reviewDoneOffset, doneOffset, priority]
@@ -26,9 +26,13 @@ const SPEC = [
   ["Data quality checks", -30, 5, "Testing", "Data Science", "Kabelo D.", -8, -7, null, "High"],
   ["Archive legacy reports", -260, -230, "Terminated", "Finance BI", "Sipho Z.", null, null, null, "Low"],
   ["Executive KPI tiles", 5, 60, "Parking Lot", "Sales Analytics", "Ayesha K.", 30, null, null, "Medium"],
+  ["Hotfix", -3, -2, "In Progress", "Sales Analytics", "Kabelo D.", null, null, null, "High"],
+  ["Invoice reconciliation with a very long project name that must be truncated", -9, -1, "In Progress", "Finance BI", "Sipho Z.", -6, -5, null, "High"],
+  ["Vendor audit (very late)", -150, -90, "In Progress", "Finance BI", "Lebo N.", -120, null, null, "Medium"],
+  ["Release checklist", -2, 2, "Testing", "Data Science", "Ayesha K.", -1, 0, null, "Low"],
   ["Cost centre mapping", -75, -35, "Completed", "Finance BI", "Lebo N.", -50, -48, -36, "Medium"],
 ];
-const rows = SPEC.map(s => ({ values: [s[0], D(s[1]), D(s[2]), s[3], s[4], s[5], "Ops desk", s[6] === null ? null : D(s[6]), s[7] === null ? null : D(s[7]), s[8] === null ? null : D(s[8]), "IR-" + s[0].slice(0, 3).toUpperCase(), s[9]] }));
+const rows = SPEC.map(s => ({ values: [s[0], D(s[1]), D(s[2]), s[3], s[4], s[5], "Ops desk", s[6] === null ? null : D(s[6]), s[7] === null ? null : D(s[7]), s[8] === null ? null : D(s[8]), "IR-" + s[0].slice(0, 3).toUpperCase(), s[9], ["Nomsa P.", "Ravi S."][SPEC.indexOf(s) % 2]] }));
 const columns = (measure) => ROLES.map(r => ({ displayName: NAMES[r], queryName: NAMES[r], roles: { [r]: true }, isMeasure: measure.has(r), type: { dateTime: ["startDate", "endDate", "plannedReview", "reviewCompleted", "taskCompleted"].includes(r) && !measure.has(r) } }));
 const iso = d => d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : null;
 const measureRows = rows.map(r => ({ values: r.values.map(v => v instanceof Date ? iso(v) : v) }));
@@ -55,9 +59,9 @@ ok(r.rowCount === SPEC.length, `default renders ${SPEC.length} tasks (got ${r.ro
 ok(!r.hasTitle, "no in-visual title / subtitle");
 ok(r.filterBar && r.rangeValue === "all", "filter bar shown with 'All dates'");
 ok(r.minFont >= 10, `all text >= 10px (min ${r.minFont})`);
-ok(r.fontFamilies.every(f => f === "Calibri"), "default font family Calibri: " + r.fontFamilies.join(","));
+ok(r.fontFamilies.every(f => f === "Arial"), "default font family Arial: " + r.fontFamilies.join(","));
 ok(r.headers.slice(0, 4).map(h => h.text).join("|") === "Project / Task|Owner|Status|Days", "default columns " + r.headers.slice(0, 4).map(h => h.text).join("|"));
-ok(r.gridDividerX === 420, "grid width = sum of default widths (420): " + r.gridDividerX);
+ok(r.gridDividerX === 544, "grid width = sum of default widths (544): " + r.gridDividerX);
 await shot("01_default.png");
 
 // 2. Measures (ISO text dates)
@@ -70,7 +74,7 @@ ok(r.gridDividerX === 280, "narrow columns: grid width 280 (" + r.gridDividerX +
 await shot("02_columns_narrow.png");
 r = await render(columns(new Set()), rows, { columns: { taskWidth: 340, ownerWidth: 110, statusWidth: 110, daysWidth: 60, requestorShow: true, priorityShow: true, endShow: true, priorityOrder: 2 } });
 ok(r.headers.map(h => h.text).slice(0, 2).join("|") === "Project / Task|Priority", "column order honoured (Priority 2nd)");
-ok(r.gridDividerX === 340 + 110 + 110 + 60 + 90 + 70 + 80, "wide columns incl. extra columns: " + r.gridDividerX);
+ok(r.gridDividerX === 340 + 110 + 110 + 60 + 110 + 80 + 100, "wide columns incl. extra columns: " + r.gridDividerX);
 await shot("03_columns_wide.png");
 r = await render(columns(new Set()), rows, { columns: { widthMode: "fixed", gridWidth: 300 } });
 ok(Math.abs(r.gridDividerX - 300) <= 1, "fixed total width scales columns to 300: " + r.gridDividerX);
@@ -106,12 +110,77 @@ await shot("05_filter_custom.png");
 r = await render(columns(new Set()), rows, { dateFilter: { rangeMode: "custom", rangeStart: iso(D(-130)), rangeEnd: iso(D(-60)) } });
 ok(r.rowCount === overlapCount(-130, -60) && r.dateInputs[0] === iso(D(-130)), "persisted custom range restored");
 
-// 7. Large fonts + clamping below 10
-r = await render(columns(new Set()), rows, { grid: { rowFontSize: 16, headerFontSize: 15, groupFontSize: 16, rowFontFamily: "Segoe UI" }, timeline: { axisFontSize: 14 }, dataLabels: { labelFontSize: 13 }, legend: { legendFontSize: 14 }, dateFilter: { filterFontSize: 14 }, layout: { rowHeight: 20 } });
+// 7. Large fonts (Text sizes card) + clamping below 10
+r = await render(columns(new Set()), rows, { textSizes: { rowFontSize: 16, headerFontSize: 15, groupFontSize: 16, axisFontSize: 14, dataLabelFontSize: 13, legendFontSize: 14, filterFontSize: 14, kpiValueFontSize: 30 }, grid: { rowFontFamily: "Segoe UI" }, layout: { rowHeight: 20 } });
 ok(r.maxFont >= 16 && Math.min(...r.rowHeights) >= 26, "large font: rows grow to fit (min row " + Math.min(...r.rowHeights) + ")");
 await shot("06_large_font.png");
-r = await render(columns(new Set()), rows, { grid: { rowFontSize: 6, headerFontSize: 4 }, legend: { legendFontSize: 7 }, dateFilter: { filterFontSize: 5 }, dataLabels: { labelFontSize: 3 }, kpis: { kpiLabelFontSize: 2, valueFontSize: 4 } });
+r = await render(columns(new Set()), rows, { textSizes: { rowFontSize: 6, headerFontSize: 4, legendFontSize: 7, filterFontSize: 5, dataLabelFontSize: 3, kpiLabelFontSize: 2, kpiValueFontSize: 4, overdueFontSize: 2, markerLabelFontSize: 1, axisFontSize: 2, groupFontSize: 3 } });
 ok(r.minFont >= 10, "font sizes below 10 are clamped to 10 (min " + r.minFont + ")");
+
+// 7b. Row height adapts to bar height / padding / row font
+r = await render(columns(new Set()), rows);
+ok(Math.min(...r.rowHeights) === 36, "default row height 36 (bar 22 + 2x7 padding): " + Math.min(...r.rowHeights));
+r = await render(columns(new Set()), rows, { layout: { barHeight: 34, rowPadding: 8, rowHeight: 30 } });
+ok(Math.min(...r.rowHeights) === 50, "row height grows with bar height (34 + 16 = 50): " + Math.min(...r.rowHeights));
+r = await render(columns(new Set()), rows, { layout: { rowPadding: 14 } });
+ok(Math.min(...r.rowHeights) === 50, "row height grows with row padding (22 + 28 = 50): " + Math.min(...r.rowHeights));
+
+// 7c. Filters: bigger, Team Manager shown when bound and hidden otherwise
+r = await render(columns(new Set()), rows);
+const fb = await page.evaluate(() => { const c = [...document.querySelectorAll(".cia-filterbar select")]; return { n: c.length, h: Math.min(...c.map(e => e.getBoundingClientRect().height)), fs: parseFloat(getComputedStyle(c[0]).fontSize), labels: [...document.querySelectorAll(".cia-fb-field label")].map(l => l.textContent) }; });
+ok(fb.labels.join("|") === "Team|Team Manager|Analyst|Status", "filters: " + fb.labels.join("|"));
+ok(fb.h >= 30 && fb.fs >= 13, `filter controls >= 30px tall / 13px font (${fb.h}px, ${fb.fs}px)`);
+await page.evaluate(() => { const sel = document.querySelectorAll(".cia-fb-field select")[1]; sel.value = "Nomsa P."; sel.dispatchEvent(new Event("change")); }); await wait(150); r = await inspect();
+ok(r.rowCount > 0 && r.rowCount < SPEC.length, "Team Manager filter narrows rows (" + r.rowCount + ")");
+const tmIdx = ROLES.indexOf("teamManager");
+r = await render(columns(new Set()).filter(c => !c.roles.teamManager), rows.map(x => ({ values: x.values.filter((_, i) => i !== tmIdx) })));
+const fb2 = await page.evaluate(() => [...document.querySelectorAll(".cia-fb-field label")].map(l => l.textContent));
+ok(fb2.join("|") === "Team|Analyst|Status", "Team Manager filter hidden when unbound: " + fb2.join("|"));
+r = await render(columns(new Set()), rows, { textSizes: { filterFontSize: 18 } });
+const fb3 = await page.evaluate(() => { const e = document.querySelector(".cia-filterbar select"); return [parseFloat(getComputedStyle(e).fontSize), e.getBoundingClientRect().height]; });
+ok(fb3[0] === 18 && fb3[1] >= 34, "Filter font size setting applies (18px -> height " + fb3[1] + ")");
+
+// 7d. Labels: no overlaps, nothing outside the chart, overdue pill visible on every overdue task
+const overlapReport = () => page.evaluate(() => {
+  const host = document.querySelector(".cia-body"); const hb = host.getBoundingClientRect();
+  const out = { overlaps: [], clipped: [], overdueRows: 0, overdueWithPill: 0, pills: [] };
+  host.querySelectorAll("g.cia-row").forEach(row => {
+    const g = row.querySelector("g[clip-path]"); if (!g) return;
+    const hit = row.querySelector("rect.cia-hit"); const tip = hit.querySelector("title").textContent;
+    const rowTop = hit.getBoundingClientRect().top;
+    const ownText = t => (t.firstChild && t.firstChild.nodeType === 3 ? t.firstChild.nodeValue : "");
+    const texts = [...g.querySelectorAll("text")].filter(t => ownText(t).trim() && ownText(t) !== "\u2713");
+    const boxes = texts.map(t => ({ t: ownText(t), r: t.getBoundingClientRect(), bb: t.getBBox() }));
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i].r, b = boxes[j].r;
+      if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) out.overlaps.push([tip.split("\n")[0], boxes[i].t, boxes[j].t]);
+    }
+    const cr = document.querySelector("#cia-tl-clip rect"); const cl = +cr.getAttribute("x"), crr = cl + +cr.getAttribute("width");
+    boxes.forEach(b => { if (b.bb.x + b.bb.width > crr + 0.5 || b.bb.x < cl - 0.5) out.clipped.push([tip.split("\n")[0], b.t]); });
+    if (/\nOverdue: /.test(tip)) { out.overdueRows++; const p = boxes.find(b => /overdue|^\d+d$/.test(b.t)); if (p) { out.overdueWithPill++; out.pills.push(p.t); } }
+  });
+  return out;
+});
+r = await render(columns(new Set()), rows, undefined, { width: 1240, height: 680 });
+let rep = await overlapReport();
+ok(rep.overlaps.length === 0, "no overlapping labels (default): " + JSON.stringify(rep.overlaps));
+ok(rep.clipped.length === 0, "no label outside the chart area: " + JSON.stringify(rep.clipped));
+ok(rep.overdueRows >= 3 && rep.overdueRows === rep.overdueWithPill, `overdue pill on every overdue task (${rep.overdueWithPill}/${rep.overdueRows}): ` + rep.pills.join(", "));
+ok(rep.pills.some(t => /^1 day overdue$/.test(t)) || rep.pills.some(t => /^1d/.test(t)), "singular '1 day overdue' handled: " + rep.pills.join(", "));
+await shot("08_labels_default.png");
+for (const [name, w, h] of [["narrow", 760, 620], ["wide", 1600, 700]]) {
+  r = await render(columns(new Set()), rows, { dataLabels: { content: "dates" } }, { width: w, height: h });
+  rep = await overlapReport();
+  ok(rep.overlaps.length === 0 && rep.clipped.length === 0, `${name} (${w}px, dates labels): no overlaps ${JSON.stringify(rep.overlaps)} / clipped ${JSON.stringify(rep.clipped)}`);
+  ok(rep.overdueRows === rep.overdueWithPill, `${name}: overdue pill on every overdue task (${rep.overdueWithPill}/${rep.overdueRows})`);
+  await shot("09_labels_" + name + ".png");
+}
+r = await render(columns(new Set()), rows, { dataLabels: { show: false } });
+const nolab = await page.evaluate(() => [...document.querySelectorAll(".cia-body g[clip-path] text")].filter(t => /^\d+%$/.test(t.textContent)).length);
+ok(nolab === 0, "data labels toggle off hides them");
+r = await render(columns(new Set()), rows);
+const withlab = await page.evaluate(() => [...document.querySelectorAll(".cia-body g[clip-path] text")].filter(t => /^\d+%$/.test(t.textContent)).length);
+ok(withlab > 0, "data labels shown by default (" + withlab + ")");
 
 // 8. Word wrap
 r = await render(columns(new Set()), rows, { columns: { taskOverflow: "wrap", taskWidth: 150 } });

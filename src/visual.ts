@@ -6,11 +6,11 @@
 "use strict";
 
 import powerbi from "powerbi-visuals-api";
-import { FormattingSettingsService } from "powerbi-visuals-utils-formattingmodel";
+import { FormattingSettingsService, formattingSettings } from "powerbi-visuals-utils-formattingmodel";
 import "../style/visual.less";
 
 import { readRows, setDateLocale, toDate, TaskRow, DAY_MS } from "./data";
-import { VisualSettings, COLUMN_KEYS, ColumnKey, FontSpec, fontSpec, MIN_FONT, DEFAULT_FONT_CSS } from "./settings";
+import { VisualSettings, COLUMN_KEYS, ColumnKey, FontSpec, FontStyle, fontSpec, MIN_FONT, DEFAULT_FONT_CSS, TEXT_DARK } from "./settings";
 
 import IVisual = powerbi.extensibility.visual.IVisual;
 import VisualConstructorOptions = powerbi.extensibility.visual.VisualConstructorOptions;
@@ -39,6 +39,29 @@ function isoWeek(d: Date): number {
     t.setUTCDate(t.getUTCDate() + 4 - day);
     const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
     return Math.ceil(((t.getTime() - y0.getTime()) / DAY_MS + 1) / 7);
+}
+function daysBetween(a: Date, b: Date): number { return Math.round((startOfDay(b).getTime() - startOfDay(a).getTime()) / DAY_MS); }
+function hexToRgb(h: string): [number, number, number] {
+    const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec((h || "").trim());
+    if (!m) return [64, 64, 64];
+    let x = m[1];
+    if (x.length === 3) x = x.split("").map(c => c + c).join("");
+    return [parseInt(x.slice(0, 2), 16), parseInt(x.slice(2, 4), 16), parseInt(x.slice(4, 6), 16)];
+}
+function rgbToHex(r: number, g: number, b: number): string { return "#" + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join(""); }
+/** Mix colour a toward colour b by t (0..1). */
+function mixHex(a: string, b: string, t: number): string {
+    const A = hexToRgb(a), B = hexToRgb(b);
+    return rgbToHex(A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t);
+}
+function luminance(h: string): number {
+    const c = hexToRgb(h).map(v => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+/** White text on dark backgrounds, near-black text on light ones (picks the higher contrast). */
+function textOn(bg: string): string {
+    const L = luminance(bg);
+    return (1.05 / (L + 0.05)) >= ((L + 0.05) / (luminance(TEXT_DARK) + 0.05)) ? "#FFFFFF" : TEXT_DARK;
 }
 function cssFont(f: FontSpec): string { return `${f.italic ? "italic " : ""}${f.bold ? "700 " : "400 "}${f.size}px ${f.family}`; }
 function colorOf(c: { value: { value: string } }, fallback: string): string { return c && c.value && c.value.value ? c.value.value : fallback; }
@@ -77,7 +100,8 @@ export class Visual implements IVisual {
     private diagnostic: string | null = null;
     private notes: string[] = [];
     private hasData = false;
-    private fieldFilters: Record<string, string> = { category: "All", owner: "All", status: "All" };
+    private fieldFilters: Record<string, string> = { category: "All", teamManager: "All", owner: "All", status: "All" };
+    private bound = new Set<string>();
     private rangeOverride: RangeState | null = null;
     private widthOverride: Partial<Record<ColumnKey, number>> = {};
     private drag: { key: ColumnKey; startX: number; startWidth: number; scale: number } | null = null;
@@ -117,6 +141,7 @@ export class Visual implements IVisual {
             this.rows = res.rows;
             this.diagnostic = res.diagnostic;
             this.notes = res.notes;
+            this.bound = res.bound || new Set<string>();
             this.hasData = !!(dv && dv.table && dv.table.columns && dv.table.columns.length);
             this.render();
             if (events) events.renderingFinished(options);
@@ -145,7 +170,9 @@ export class Visual implements IVisual {
         this.host.persistProperties({ merge: [{ objectName: "dateFilter", selector: null, properties: { rangeMode: state.mode, rangeStart: state.start, rangeEnd: state.end } }] });
     }
 
-    private font(f: Parameters<typeof fontSpec>[0]): FontSpec { return fontSpec(f); }
+    private font(f: FontStyle, size: formattingSettings.NumUpDown, bold?: boolean): FontSpec { return fontSpec(f, size, bold); }
+    /** Base text size for messages / notes: the row text size from the Text sizes card. */
+    private baseSize(): number { return Math.max(MIN_FONT, Number(this.settings.textSizes.rowFontSize.value) || MIN_FONT); }
     private measure(text: string, f: FontSpec): number {
         const key = cssFont(f) + "|" + text;
         const hit = this.measureCache.get(key);
@@ -182,8 +209,13 @@ export class Visual implements IVisual {
         const s = r.status.trim().toUpperCase();
         if (s === "COMPLETED" || r.taskCompleted) return "COMPLETED";
         if (s === "TESTING") return "TESTING";
-        if ((s === "IN PROGRESS" || s === "OVERDUE") && new Date() > r.end) return "OVERDUE";
+        if ((s === "IN PROGRESS" || s === "OVERDUE") && daysBetween(r.end, new Date()) > 0) return "OVERDUE";
         return s;
+    }
+    /** Whole days past the deadline for any unfinished task (0 when on time, completed, terminated or parked). */
+    private overdueDays(r: TaskRow, status: string): number {
+        if (r.taskCompleted || status === "COMPLETED" || status === "TERMINATED" || status === "PARKING LOT") return 0;
+        return Math.max(0, daysBetween(r.end, new Date()));
     }
     private statusColor(status: string): string {
         const c = this.settings.statusColors;
@@ -249,7 +281,8 @@ export class Visual implements IVisual {
         this.root.style.background = colorOf(this.settings.grid.background, "#F7F9F8");
         const box = this.el("div", "cia-empty", this.root);
         box.style.fontFamily = DEFAULT_FONT_CSS;
-        box.style.fontSize = Math.max(MIN_FONT, 12) + "px";
+        box.style.fontSize = this.baseSize() + "px";
+        box.style.color = TEXT_DARK;
         this.el("div", "cia-empty-title", box, message);
         notes.forEach(n => this.el("div", "cia-note", box, n));
     }
@@ -277,6 +310,7 @@ export class Visual implements IVisual {
         const inRange = this.rows.filter(r => overlaps(r, win));
         const visible = inRange.filter(r =>
             (this.fieldFilters.category === "All" || r.category === this.fieldFilters.category) &&
+            (this.fieldFilters.teamManager === "All" || r.teamManager === this.fieldFilters.teamManager) &&
             (this.fieldFilters.owner === "All" || r.owner === this.fieldFilters.owner) &&
             (this.fieldFilters.status === "All" || this.effectiveStatus(r) === this.fieldFilters.status));
 
@@ -288,11 +322,11 @@ export class Visual implements IVisual {
         if (s.legend.show.value && !legendTop) this.renderLegend();
         if (this.notes.length) {
             const n = this.el("div", "cia-note", root, this.notes.join(" "));
-            this.applyFont(n, { family: DEFAULT_FONT_CSS, size: MIN_FONT, bold: false, italic: false }, "#75847E");
+            this.applyFont(n, { family: DEFAULT_FONT_CSS, size: Math.max(MIN_FONT, Number(s.textSizes.dataLabelFontSize.value) || MIN_FONT), bold: false, italic: false }, "#4A5852");
         }
         if (!visible.length) {
             const m = this.el("div", "cia-empty", gridHost, this.rows.length ? "No tasks overlap the selected date range / filters." : "No tasks.");
-            this.applyFont(m, this.font(s.grid.rowFont), "#75847E");
+            this.applyFont(m, this.font(s.grid.rowFont, s.textSizes.rowFontSize), "#4A5852");
             return;
         }
         this.renderTimeline(gridHost, visible, win, range.mode !== "all" && !!s.dateFilter.zoomToRange.value);
@@ -300,17 +334,18 @@ export class Visual implements IVisual {
 
     private renderFilterBar(range: RangeState, win: { from?: Date; to?: Date }): void {
         const s = this.settings.dateFilter;
-        const f = this.font(s.font);
-        const color = colorOf(s.fontColor, "#42534D");
-        const border = colorOf(s.controlBorder, "#D7E0DC");
+        const f = this.font(s.font, this.settings.textSizes.filterFontSize);
+        const color = colorOf(s.fontColor, TEXT_DARK);
+        const border = colorOf(s.controlBorder, "#7C9A8D");
         const bar = this.el("div", "cia-filterbar", this.root);
         bar.style.background = colorOf(s.background, "#FFFFFF");
         bar.style.borderColor = border;
         this.applyFont(bar, f, color);
-        const style = (e: HTMLElement) => { this.applyFont(e, f, color); e.style.borderColor = border; e.style.minHeight = (f.size + 12) + "px"; };
+        const ctlH = Math.max(30, f.size + 16);
+        const style = (e: HTMLElement) => { this.applyFont(e, f, color); e.style.borderColor = border; e.style.height = ctlH + "px"; e.style.minHeight = ctlH + "px"; };
 
         const lbl = this.el("label", "cia-fb-label", bar, "Dates");
-        lbl.style.fontWeight = "700";
+        lbl.style.fontWeight = "700"; this.applyFont(lbl, { ...f, bold: true }, color);
         const sel = this.el("select", "cia-fb-control", bar);
         sel.setAttribute("aria-label", "Date range");
         style(sel);
@@ -328,7 +363,7 @@ export class Visual implements IVisual {
             }
         });
         const mkDate = (label: string, value: Date | undefined, which: "start" | "end") => {
-            this.el("span", "cia-fb-sep", bar, label);
+            const sp = this.el("span", "cia-fb-sep", bar, label); this.applyFont(sp, { ...f, bold: true }, color);
             const inp = this.el("input", "cia-fb-control cia-fb-date", bar);
             inp.type = "date";
             inp.setAttribute("aria-label", label + " date");
@@ -347,13 +382,18 @@ export class Visual implements IVisual {
 
         if (s.showFieldFilters.value) {
             const defs: [string, string, (r: TaskRow) => string][] = [
-                ["category", "Team", r => r.category], ["owner", "Analyst", r => r.owner], ["status", "Status", r => this.effectiveStatus(r)]
+                ["category", "Team", r => r.category], ["teamManager", "Team Manager", r => r.teamManager],
+                ["owner", "Analyst", r => r.owner], ["status", "Status", r => this.effectiveStatus(r)]
             ];
             defs.forEach(([key, label, getter]) => {
-                const fsel = this.el("select", "cia-fb-control", bar);
+                if (key === "teamManager" && !this.bound.has("teamManager")) return;   // hidden when the field isn't bound
+                const wrap = this.el("span", "cia-fb-field", bar);
+                const fl = this.el("label", "cia-fb-label", wrap, label);
+                this.applyFont(fl, { ...f, bold: true }, color);
+                const fsel = this.el("select", "cia-fb-control", wrap);
                 fsel.setAttribute("aria-label", label);
                 style(fsel);
-                const all = this.el("option", undefined, fsel, `${label}: All`); all.value = "All";
+                const all = this.el("option", undefined, fsel, "All"); all.value = "All";
                 Array.from(new Set(this.rows.map(getter))).sort().forEach(v => { const o = this.el("option", undefined, fsel, v); o.value = v; });
                 fsel.value = this.fieldFilters[key] || "All";
                 fsel.addEventListener("change", () => { this.fieldFilters[key] = fsel.value; this.render(); });
@@ -362,7 +402,7 @@ export class Visual implements IVisual {
         const reset = this.el("button", "cia-fb-control cia-fb-button", bar, "Reset");
         style(reset);
         reset.addEventListener("click", () => {
-            this.fieldFilters = { category: "All", owner: "All", status: "All" };
+            this.fieldFilters = { category: "All", teamManager: "All", owner: "All", status: "All" };
             this.setRange({ mode: "all", start: "", end: "" });
         });
         if (s.showAsOf.value) {
@@ -373,8 +413,8 @@ export class Visual implements IVisual {
 
     private renderKpis(rows: TaskRow[]): void {
         const k = this.settings.kpis;
-        const lf = this.font(k.labelFont);
-        const vs = Math.max(MIN_FONT, Number(k.valueFontSize.value) || 18);
+        const lf = this.font(k.labelFont, this.settings.textSizes.kpiLabelFontSize);
+        const vs = Math.max(MIN_FONT, Number(this.settings.textSizes.kpiValueFontSize.value) || MIN_FONT);
         const box = this.el("div", "cia-kpis", this.root);
         const counts: Record<string, number> = { "IN PROGRESS": 0, "TESTING": 0, "OVERDUE": 0, "COMPLETED": 0 };
         rows.forEach(r => { const st = this.effectiveStatus(r); if (counts[st] !== undefined) counts[st]++; });
@@ -383,14 +423,16 @@ export class Visual implements IVisual {
             const col = this.statusColor(key);
             const card = this.el("div", "cia-kpi", box);
             card.style.background = colorOf(k.background, "#FFFFFF");
-            card.style.borderColor = colorOf(k.borderColor, "#DCE7E2");
+            card.style.borderColor = colorOf(k.borderColor, "#B9CCC3");
+            card.style.padding = Math.round(vs * 0.35) + "px " + Math.round(vs * 0.5) + "px";
+            card.style.gap = Math.round(vs * 0.45) + "px";
             const icon = this.el("div", "cia-kpi-icon", card, glyph);
             icon.style.color = col; icon.style.background = col + "22";
-            icon.style.fontSize = Math.max(MIN_FONT, Math.round(vs * 0.85)) + "px";
+            icon.style.fontSize = Math.max(MIN_FONT, Math.round(vs * 0.8)) + "px";
             icon.style.width = icon.style.height = Math.round(vs * 1.5) + "px";
             const body = this.el("div", undefined, card);
             const l = this.el("div", "cia-kpi-label", body, label);
-            this.applyFont(l, lf, colorOf(k.labelColor, "#60716B"));
+            this.applyFont(l, lf, colorOf(k.labelColor, "#3B4742"));
             const v = this.el("div", "cia-kpi-value", body, String(counts[key]));
             v.style.fontSize = vs + "px"; v.style.color = col; v.style.fontFamily = lf.family;
         });
@@ -398,9 +440,9 @@ export class Visual implements IVisual {
 
     private renderLegend(): void {
         const s = this.settings;
-        const f = this.font(s.legend.font);
+        const f = this.font(s.legend.font, s.textSizes.legendFontSize);
         const legend = this.el("div", "cia-legend", this.root);
-        this.applyFont(legend, f, colorOf(s.legend.color, "#64736D"));
+        this.applyFont(legend, f, colorOf(s.legend.color, "#3B4742"));
         const m = s.markers;
         const items: [string, string, boolean][] = [
             [this.statusColor("IN PROGRESS"), "In Progress", true], [this.statusColor("TESTING"), "Testing", true],
@@ -452,7 +494,7 @@ export class Visual implements IVisual {
             case "status": return status.charAt(0) + status.slice(1).toLowerCase();
             case "days": {
                 if (r.taskCompleted || status === "COMPLETED") return "\u2014";
-                return Math.ceil((r.end.getTime() - startOfDay(new Date()).getTime()) / DAY_MS) + "d";
+                return daysBetween(new Date(), r.end) + "d";
             }
             case "requestor": return r.requestor;
             case "priority": return r.priority || "\u2014";
@@ -464,12 +506,14 @@ export class Visual implements IVisual {
 
     private renderTimeline(host: HTMLDivElement, rows: TaskRow[], win: { from?: Date; to?: Date }, zoomToRange: boolean): void {
         const s = this.settings;
-        const headerFont = this.font(s.grid.headerFont);
-        const rowFont = this.font(s.grid.rowFont);
-        const groupFont = this.font(s.grid.groupFont);
-        const axisFont = this.font(s.timeline.axisFont);
-        const labelFont = this.font(s.dataLabels.font);
-        const markerFont = this.font(s.markers.labelFont);
+        const ts = s.textSizes;
+        const headerFont = this.font(s.grid.headerFont, ts.headerFontSize);
+        const rowFont = this.font(s.grid.rowFont, ts.rowFontSize);
+        const groupFont = this.font(s.grid.groupFont, ts.groupFontSize);
+        const axisFont = this.font(s.timeline.axisFont, ts.axisFontSize);
+        const labelFont = this.font(s.dataLabels.font, ts.dataLabelFontSize);
+        const markerFont = this.font(s.markers.labelFont, ts.markerLabelFontSize);
+        const overdueFont = this.font(s.dataLabels.font, ts.overdueFontSize, true);
         const cellPad = Math.max(0, Number(s.columns.cellPadding.value) || 0);
         const wrapTasks = !!(s.columns.taskOverflow.value && s.columns.taskOverflow.value.value === "wrap");
         const showGroups = !!s.grid.showGroups.value;
@@ -511,15 +555,19 @@ export class Visual implements IVisual {
         const headerH = Math.max(monthRowH + weekRowH, headerFont.size + 16);
 
         // Body rows.
-        const baseRowH = Math.max(Number(s.layout.rowHeight.value) || 30, rowFont.size + 10, (Number(s.layout.barHeight.value) || 13) + 8);
-        const groupH = Math.max(Number(s.layout.groupRowHeight.value) || 24, groupFont.size + 10);
+        const barH = Math.max(4, Number(s.layout.barHeight.value) || 22);
+        const rowPad = Math.max(0, Number(s.layout.rowPadding.value) || 0);
+        // Row height adapts to the bar height, the text size (status pill = text + 8) and the row padding.
+        const contentH = Math.max(barH, rowFont.size + 8);
+        const baseRowH = Math.max(Number(s.layout.rowHeight.value) || 36, contentH + 2 * rowPad);
+        const groupH = Math.max(Number(s.layout.groupRowHeight.value) || 28, groupFont.size + 12);
         const taskCol = cols.find(c => c.key === "task");
         const indent = showGroups ? 12 : 0;
         const lineH = Math.round(rowFont.size * 1.25);
         const makeTask = (r: TaskRow): BodyRow => {
             if (wrapTasks && taskCol) {
                 const lines = this.wrap(r.task, taskCol.width - 2 * cellPad - indent, rowFont);
-                return { kind: "task", row: r, lines, h: Math.max(baseRowH, lines.length * lineH + 10) };
+                return { kind: "task", row: r, lines, h: Math.max(baseRowH, lines.length * lineH + 2 * rowPad) };
             }
             return { kind: "task", row: r, h: baseRowH };
         };
@@ -552,7 +600,7 @@ export class Visual implements IVisual {
         // ---- Header ----
         this.svgEl("rect", { x: 0, y: 0, width: gridW, height: headerH, fill: colorOf(s.grid.headerBackground, "#F3F6F4") }, headSvg);
         this.svgEl("rect", { x: gridW, y: 0, width: timelineW, height: headerH, fill: colorOf(s.timeline.axisBackground, "#F3F6F4") }, headSvg);
-        const headColor = colorOf(s.grid.headerColor, "#52635C");
+        const headColor = colorOf(s.grid.headerColor, TEXT_DARK);
         let cx = 0;
         cols.forEach(c => {
             const anchor = c.align === "center" ? "middle" : c.align === "right" ? "end" : "start";
@@ -573,7 +621,7 @@ export class Visual implements IVisual {
             }
         });
         // Month and week labels.
-        const axisColor = colorOf(s.timeline.axisColor, "#52635C");
+        const axisColor = colorOf(s.timeline.axisColor, TEXT_DARK);
         const months: number[] = [];
         const m0 = new Date(min); m0.setDate(1); m0.setHours(0, 0, 0, 0);
         for (const m = new Date(m0.getTime()); m.getTime() < max; m.setMonth(m.getMonth() + 1)) months.push(m.getTime());
@@ -599,7 +647,7 @@ export class Visual implements IVisual {
         const todayX = x(today.getTime());
         const todayVisible = s.timeline.showToday.value && todayX >= gridW && todayX <= gridW + timelineW;
         const todayColor = colorOf(s.timeline.todayColor, "#547D70");
-        const todayFont: FontSpec = { family: axisFont.family, size: MIN_FONT, bold: true, italic: false };
+        const todayFont: FontSpec = { family: axisFont.family, size: axisFont.size, bold: true, italic: false };
         const todayW = this.measure("TODAY", todayFont) + 10;
         const todayPillX = Math.min(Math.max(todayX, gridW + todayW / 2), gridW + timelineW - todayW / 2);
         const showPill = todayVisible && !!s.timeline.showTodayLabel.value;
@@ -611,7 +659,7 @@ export class Visual implements IVisual {
                 const wl = this.weekLabel(new Date(ms), weekPattern);
                 const lw = this.measure(wl, weekFont);
                 if (showPill && Math.abs(wx + 3 + lw / 2 - todayPillX) < (lw + todayW) / 2 + 2) return;
-                this.svgEl("text", Object.assign({ x: wx + 3, y: monthRowH + weekRowH / 2 + axisFont.size * 0.35 }, this.svgFont(weekFont, axisColor), { opacity: 0.8 }), headSvg, wl);
+                this.svgEl("text", Object.assign({ x: wx + 3, y: monthRowH + weekRowH / 2 + axisFont.size * 0.35 }, this.svgFont(weekFont, axisColor), {}), headSvg, wl);
             });
         }
         if (showPill) {
@@ -646,13 +694,15 @@ export class Visual implements IVisual {
         if (s.timeline.showWeekLines.value) weeks.forEach(ms => { const wx = x(ms); this.svgEl("line", { x1: wx, y1: 0, x2: wx, y2: bodyH, stroke: colorOf(s.timeline.weekLineColor, "#F0F3F1") }, tl); });
         if (s.timeline.showMonthLines.value) months.forEach(ms => { const mx = x(ms); this.svgEl("line", { x1: mx, y1: 0, x2: mx, y2: bodyH, stroke: colorOf(s.timeline.monthLineColor, "#E6ECE8") }, tl); });
 
+        // Today line sits under the bars and labels so it never cuts through text.
+        if (todayVisible) this.svgEl("line", { x1: todayX, y1: 0, x2: todayX, y2: bodyH, stroke: todayColor, "stroke-width": 2, "stroke-dasharray": "5 4" }, svg);
+
         const m = s.markers;
         const msize = Math.max(2, Number(m.markerSize.value) || 5);
-        const barH = Math.max(4, Number(s.layout.barHeight.value) || 13);
         const radius = Math.max(0, Number(s.layout.barRadius.value) || 0);
         const tintOpacity = Math.max(0, Math.min(100, Number(s.statusColors.remainingOpacity.value))) / 100;
         const pillOpacity = Math.max(0, Math.min(100, Number(s.statusColors.pillOpacity.value))) / 100;
-        const rowColor = colorOf(s.grid.rowColor, "#34463F");
+        const rowColor = colorOf(s.grid.rowColor, TEXT_DARK);
         const labelContent = (s.dataLabels.content.value && s.dataLabels.content.value.value as string) || "elapsed";
         const labelPos = (s.dataLabels.position.value && s.dataLabels.position.value.value as string) || "inside";
         const hasSelection = this.selectedKeys.size > 0;
@@ -711,61 +761,156 @@ export class Visual implements IVisual {
 
             // Timeline.
             const g = this.svgEl("g", { "clip-path": "url(#cia-tl-clip)" }, rowG);
+            const tlLeft = gridW + 3, tlRight = gridW + timelineW - 3;
             const sx = x(r.start.getTime()), ex = x(r.end.getTime()), bw = Math.max(4, ex - sx);
             this.svgEl("rect", { x: sx, y: cy - barH / 2, width: bw, height: barH, rx: radius, fill: color, opacity: tintOpacity }, g);
             const elapsed = Math.max(0, Math.min(1, (Date.now() - r.start.getTime()) / Math.max(1, r.end.getTime() - r.start.getTime())));
-            if (elapsed > 0) this.svgEl("rect", { x: sx, y: cy - barH / 2, width: Math.max(0, bw * elapsed), height: barH, rx: radius, fill: color }, g);
-            if (m.showDeadline.value) diamond(g, ex, cy, msize, colorOf(m.deadlineColor, "#299C96"), "Deadline " + this.fmt(r.end));
-            if (r.plannedReview && m.showPlannedReview.value) {
-                const px = x(r.plannedReview.getTime()); const pc = colorOf(m.plannedReviewColor, "#D6A52A");
-                diamond(g, px, cy, msize, pc, `${r.reviewId} | Planned review ${this.fmt(r.plannedReview)}`);
-                if (m.showLabels.value) this.svgEl("text", Object.assign({ x: px + msize + 3, y: cy - msize - 2 }, this.svgFont(markerFont, pc)), g, `IR ${this.fmt(r.plannedReview)}`);
-            }
-            if (r.reviewCompleted && m.showReviewDone.value) {
-                const px = x(r.reviewCompleted.getTime()); const rc = colorOf(m.reviewDoneColor, "#3978C6");
-                const c = this.svgEl("circle", { cx: px, cy, r: msize, fill: rc, stroke: "#FFFFFF", "stroke-width": 1.5 }, g);
-                this.svgEl("title", {}, c, `Review completed ${this.fmt(r.reviewCompleted)}`);
-                if (m.showLabels.value) this.svgEl("text", Object.assign({ x: px + msize + 3, y: cy + msize + markerFont.size }, this.svgFont(markerFont, rc)), g, `Reviewed ${this.fmt(r.reviewCompleted)}`);
-            }
-            if (r.taskCompleted && m.showTaskDone.value) {
-                const px = x(r.taskCompleted.getTime()); const dc = colorOf(m.taskDoneColor, "#426B5B");
-                const c = this.svgEl("circle", { cx: px, cy, r: msize + 2, fill: dc, stroke: "#FFFFFF", "stroke-width": 1.5 }, g);
-                this.svgEl("title", {}, c, `Task completed ${this.fmt(r.taskCompleted)}`);
-                this.svgEl("text", { x: px, y: cy + (msize + 2) * 0.55, fill: "#FFFFFF", "font-size": Math.max(MIN_FONT, msize * 2), "font-weight": 700, "text-anchor": "middle", "font-family": DEFAULT_FONT_CSS }, g, "\u2713");
-                if (m.showLabels.value) this.svgEl("text", Object.assign({ x: px + msize + 5, y: cy + markerFont.size * 0.35 }, this.svgFont(markerFont, dc)), g, `Done ${this.fmt(r.taskCompleted)}`);
-            }
-            if (status === "OVERDUE" && !r.taskCompleted && m.showOverdue.value && today > r.end) {
-                const oc = colorOf(m.overdueColor, "#D65B60");
-                this.svgEl("line", { x1: ex + 3, y1: cy, x2: todayX, y2: cy, stroke: oc, "stroke-width": 2, "stroke-dasharray": "4 3" }, g);
-                this.svgEl("text", { x: Math.min(todayX, ex + 15), y: cy - msize - 2, fill: oc, "font-size": MIN_FONT, "font-family": DEFAULT_FONT_CSS }, g, "\u26A0");
-            }
-            // Data label.
-            if (s.dataLabels.show.value) {
-                const days = Math.ceil((r.end.getTime() - startOfDay(today).getTime()) / DAY_MS);
-                const textByContent: Record<string, string> = {
-                    elapsed: `${Math.round(elapsed * 100)}%`,
-                    daysLeft: r.taskCompleted ? "Done" : `${days}d`,
-                    duration: `${Math.max(1, Math.round((r.end.getTime() - r.start.getTime()) / DAY_MS))}d`,
-                    dates: `${this.fmt(r.start)} \u2013 ${this.fmt(r.end)}`,
-                    end: this.fmt(r.end),
-                    task: r.task,
-                    status: status.charAt(0) + status.slice(1).toLowerCase()
-                };
-                const lt = textByContent[labelContent] || textByContent.elapsed;
-                const lw = this.measure(lt, labelFont);
-                const insideSpan = labelContent === "elapsed" && elapsed > 0 ? bw * elapsed : bw;
-                if (labelPos === "inside" && lw + 6 <= insideSpan) {
-                    this.svgEl("text", Object.assign({ x: sx + insideSpan / 2, y: cy + labelFont.size * 0.35, "text-anchor": "middle" }, this.svgFont(labelFont, colorOf(s.dataLabels.color, "#FFFFFF"))), g, lt);
-                } else if (labelPos === "inside" && lw + 6 <= bw) {
-                    this.svgEl("text", Object.assign({ x: sx + bw / 2, y: cy + labelFont.size * 0.35, "text-anchor": "middle" }, this.svgFont(labelFont, colorOf(s.dataLabels.color, "#FFFFFF"))), g, lt);
-                } else {
-                    const off = m.showDeadline.value ? msize + 4 : 4;
-                    this.svgEl("text", Object.assign({ x: ex + off, y: cy + labelFont.size * 0.35 }, this.svgFont(labelFont, colorOf(s.dataLabels.outsideColor, "#34463F"))), g, lt);
+            const solidW = Math.max(0, bw * elapsed);
+            if (elapsed > 0) this.svgEl("rect", { x: sx, y: cy - barH / 2, width: solidW, height: barH, rx: radius, fill: color }, g);
+
+            // Collision bookkeeping: every label / symbol reserves an x-interval on this row.
+            const occ: [number, number][] = [];
+            const take = (a: number, b: number) => { occ.push([a, b]); };
+            const isFree = (a: number, b: number) => a >= tlLeft && b <= tlRight && !occ.some(o => a < o[1] + 3 && b > o[0] - 3);
+            const nextFree = (a: number, w: number): number | null => {
+                let x0 = a;
+                for (let i = 0; i < 8; i++) {
+                    const hit = occ.filter(o => x0 < o[1] + 3 && x0 + w > o[0] - 3);
+                    if (!hit.length) return x0 + w <= tlRight ? x0 : null;
+                    x0 = Math.max(...hit.map(o => o[1])) + 4;
                 }
+                return null;
+            };
+            const pill = (x0: number, w: number, text: string, f: FontSpec, fill: string, stroke: string, fg: string, tip?: string) => {
+                const h = f.size + 6;
+                this.svgEl("rect", { x: x0, y: cy - h / 2, width: w, height: h, rx: Math.min(h / 2, 8), fill, stroke, "stroke-width": 1 }, g);
+                const t = this.svgEl("text", Object.assign({ x: x0 + w / 2, y: cy + f.size * 0.35, "text-anchor": "middle" }, this.svgFont(f, fg)), g, text);
+                if (tip) this.svgEl("title", {}, t, tip);
+            };
+
+            // Milestone symbols.
+            const dlColor = colorOf(m.deadlineColor, "#299C96");
+            if (m.showDeadline.value) { diamond(g, ex, cy, msize, dlColor, "Deadline " + this.fmt(r.end)); take(ex - msize - 1, ex + msize + 1); }
+            const pr = r.plannedReview && m.showPlannedReview.value ? { px: x(r.plannedReview.getTime()), c: colorOf(m.plannedReviewColor, "#D6A52A"), text: `IR ${this.fmt(r.plannedReview)}` } : null;
+            const rv = r.reviewCompleted && m.showReviewDone.value ? { px: x(r.reviewCompleted.getTime()), c: colorOf(m.reviewDoneColor, "#3978C6"), text: `Reviewed ${this.fmt(r.reviewCompleted)}` } : null;
+            const td = r.taskCompleted && m.showTaskDone.value ? { px: x(r.taskCompleted.getTime()), c: colorOf(m.taskDoneColor, "#426B5B"), text: `Done ${this.fmt(r.taskCompleted)}` } : null;
+            if (pr) { diamond(g, pr.px, cy, msize, pr.c, `${r.reviewId} | Planned review ${this.fmt(r.plannedReview)}`); take(pr.px - msize - 1, pr.px + msize + 1); }
+            if (rv) {
+                const c = this.svgEl("circle", { cx: rv.px, cy, r: msize, fill: rv.c, stroke: "#FFFFFF", "stroke-width": 1.5 }, g);
+                this.svgEl("title", {}, c, `Review completed ${this.fmt(r.reviewCompleted)}`);
+                take(rv.px - msize - 1, rv.px + msize + 1);
+            }
+            if (td) {
+                const c = this.svgEl("circle", { cx: td.px, cy, r: msize + 2, fill: td.c, stroke: "#FFFFFF", "stroke-width": 1.5 }, g);
+                this.svgEl("title", {}, c, `Task completed ${this.fmt(r.taskCompleted)}`);
+                const cf = Math.max(MIN_FONT, Math.round((msize + 2) * 1.5));
+                this.svgEl("text", { x: td.px, y: cy + cf * 0.35, fill: "#FFFFFF", "font-size": cf, "font-weight": 700, "text-anchor": "middle", "font-family": DEFAULT_FONT_CSS }, g, "\u2713");
+                take(td.px - msize - 3, td.px + msize + 3);
+            }
+
+            // Data label text (always also in the tooltip).
+            const days = daysBetween(today, r.end);
+            const textByContent: Record<string, string> = {
+                elapsed: `${Math.round(elapsed * 100)}%`,
+                daysLeft: r.taskCompleted ? "Done" : `${days}d`,
+                duration: `${Math.max(1, Math.round((r.end.getTime() - r.start.getTime()) / DAY_MS))}d`,
+                dates: `${this.fmt(r.start)} \u2013 ${this.fmt(r.end)}`,
+                end: this.fmt(r.end),
+                task: r.task,
+                status: status.charAt(0) + status.slice(1).toLowerCase()
+            };
+            const lt = textByContent[labelContent] || textByContent.elapsed;
+            const lw = this.measure(lt, labelFont);
+            let labelPlaced = false;
+            if (s.dataLabels.show.value && labelPos === "inside") {
+                // Candidate regions inside the bar: the solid (elapsed) part and the light remaining part.
+                const tintBg = mixHex(color, "#FFFFFF", 1 - tintOpacity);
+                const rEnd = sx + bw;
+                const regions = [
+                    { a: sx, b: sx + solidW, bg: color },
+                    { a: sx + solidW, b: rEnd, bg: tintBg }
+                ];
+                if (!(labelContent === "elapsed" && solidW > 0) && regions[1].b - regions[1].a > regions[0].b - regions[0].a) regions.reverse();
+                for (const reg of regions) {
+                    if (labelPlaced || reg.b - reg.a < lw + 10) continue;
+                    const cxm = (reg.a + reg.b) / 2;
+                    if (!isFree(cxm - lw / 2, cxm + lw / 2)) continue;
+                    const fg = s.dataLabels.autoContrast.value ? textOn(reg.bg) : colorOf(s.dataLabels.color, "#FFFFFF");
+                    this.svgEl("text", Object.assign({ x: cxm, y: cy + labelFont.size * 0.35, "text-anchor": "middle" }, this.svgFont(labelFont, fg)), g, lt);
+                    take(cxm - lw / 2, cxm + lw / 2);
+                    labelPlaced = true;
+                }
+            }
+
+            // Overdue extension + "N days overdue" pill.
+            const od = this.overdueDays(r, status);
+            if (od > 0 && m.showOverdue.value) {
+                const oc = colorOf(m.overdueColor, "#D65B60");
+                const lineA = ex + (m.showDeadline.value ? msize + 2 : 3);
+                const segA = Math.max(lineA, tlLeft), segB = Math.min(todayX, tlRight);
+                if (segB > segA) {
+                    this.svgEl("line", { x1: segA, y1: cy, x2: segB, y2: cy, stroke: oc, "stroke-width": 2, "stroke-dasharray": "5 4" }, g);
+                    take(Math.max(ex, tlLeft), segB);
+                }
+                if (m.showOverdueLabel.value) {
+                    const variants = [`${od} ${od === 1 ? "day" : "days"} overdue`, `${od}d overdue`, `${od}d`];
+                    const pw = (t: string) => Math.ceil(this.measure(t, overdueFont)) + 14;
+                    const fg = mixHex(oc, "#000000", 0.5), bg = mixHex(oc, "#FFFFFF", 0.88);
+                    const tip = `${od} ${od === 1 ? "day" : "days"} overdue (deadline ${this.fmt(r.end)})`;
+                    const room = segB - segA - 8;
+                    const fit = variants.find(t => pw(t) <= room);
+                    if (fit) {
+                        // Sits on the dotted line, centred on the overdue extension.
+                        const w = pw(fit), x0 = (segA + segB) / 2 - w / 2;
+                        pill(x0, w, fit, overdueFont, bg, oc, fg, tip);
+                        take(x0, x0 + w);
+                    } else {
+                        // Extension too short: put the pill just right of the today line, else left of the bar, else clamp inside the chart.
+                        let placed = false;
+                        for (const t of variants) {
+                            const w = pw(t);
+                            const rx = nextFree(Math.max(segB, ex) + 8, w);
+                            if (rx !== null) { pill(rx, w, t, overdueFont, bg, oc, fg, tip); take(rx, rx + w); placed = true; break; }
+                            const lx = sx - 6 - w;
+                            if (isFree(lx, lx + w)) { pill(lx, w, t, overdueFont, bg, oc, fg, tip); take(lx, lx + w); placed = true; break; }
+                        }
+                        if (!placed) {
+                            const t = variants[2], w = pw(t), x0 = Math.max(tlLeft, tlRight - w);
+                            pill(x0, w, t, overdueFont, bg, oc, fg, tip); take(x0, x0 + w);
+                        }
+                    }
+                }
+            }
+
+            // Outside data label: right of the bar end; jumps past anything in the way; falls back to the left of the bar; else tooltip only.
+            if (s.dataLabels.show.value && !labelPlaced) {
+                const outColor = colorOf(s.dataLabels.outsideColor, TEXT_DARK);
+                const start = ex + (m.showDeadline.value ? msize + 5 : 5);
+                let x0 = nextFree(start, lw);
+                if (x0 === null) { const lx = sx - 5 - lw; if (isFree(lx, lx + lw)) x0 = lx; }
+                if (x0 !== null) {
+                    this.svgEl("text", Object.assign({ x: x0, y: cy + labelFont.size * 0.35 }, this.svgFont(labelFont, outColor)), g, lt);
+                    take(x0, x0 + lw);
+                    labelPlaced = true;
+                }
+            }
+
+            // Milestone labels: small white pills, only where there is room (the full text is always in the tooltip).
+            if (m.showLabels.value) {
+                [td, rv, pr].forEach(mk => {
+                    if (!mk) return;
+                    const w = Math.ceil(this.measure(mk.text, markerFont)) + 10;
+                    const rx = mk.px + msize + 5;
+                    const lx = mk.px - msize - 5 - w;
+                    const x0 = isFree(rx, rx + w) ? rx : (isFree(lx, lx + w) ? lx : null);
+                    if (x0 === null) return;
+                    pill(x0, w, mk.text, markerFont, "#FFFFFF", mk.c, TEXT_DARK);
+                    take(x0, x0 + w);
+                });
             }
             // Hit area + tooltip + selection.
             const hit = this.svgEl("rect", { x: 0, y, width: totalW, height: b.h, fill: "transparent", class: "cia-hit" }, rowG);
-            this.svgEl("title", {}, hit, `${r.task}\nOwner: ${r.owner}\nRequestor: ${r.requestor}\nStatus: ${status}\nStart: ${this.fmt(r.start)}\nDeadline: ${this.fmt(r.end)}\nPlanned review: ${this.fmt(r.plannedReview)}\nReview completed: ${this.fmt(r.reviewCompleted)}\nTask completed: ${this.fmt(r.taskCompleted)}\nPriority: ${r.priority}`);
+            this.svgEl("title", {}, hit, `${r.task}\nOwner: ${r.owner}\nRequestor: ${r.requestor}\nStatus: ${status}\nStart: ${this.fmt(r.start)}\nDeadline: ${this.fmt(r.end)}\nPlanned review: ${this.fmt(r.plannedReview)}\nReview completed: ${this.fmt(r.reviewCompleted)}\nTask completed: ${this.fmt(r.taskCompleted)}\nPriority: ${r.priority}${r.teamManager && r.teamManager !== "\u2014" ? "\nTeam Manager: " + r.teamManager : ""}${od > 0 ? "\nOverdue: " + od + (od === 1 ? " day" : " days") : ""}${s.dataLabels.show.value ? "\nData label: " + lt + (labelPlaced ? "" : " (not shown, no room)") : ""}`);
             hit.addEventListener("click", (ev: MouseEvent) => {
                 if (!r.selectionId) return;
                 this.selectionManager.select(r.selectionId, ev.ctrlKey || ev.metaKey).then((ids: ISelectionId[]) => {
@@ -779,8 +924,7 @@ export class Visual implements IVisual {
             });
             y += b.h;
         });
-        // Today line + divider on top.
-        if (todayVisible) this.svgEl("line", { x1: todayX, y1: 0, x2: todayX, y2: bodyH, stroke: todayColor, "stroke-width": 1.5, "stroke-dasharray": "5 4" }, svg);
+        // Divider on top.
         if (gridW > 0) this.svgEl("line", { x1: gridW, y1: 0, x2: gridW, y2: bodyH, stroke: divider, "stroke-width": 1.5 }, svg);
 
         scroller.scrollLeft = this.bodyScroll.left;

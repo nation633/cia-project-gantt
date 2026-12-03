@@ -199,7 +199,7 @@ export function toDate(v: unknown): Date | undefined {
 export interface TaskRow {
     index: number;
     task: string; start: Date; end: Date; status: string; category: string;
-    owner: string; requestor: string; plannedReview?: Date; reviewCompleted?: Date;
+    owner: string; teamManager: string; requestor: string; plannedReview?: Date; reviewCompleted?: Date;
     taskCompleted?: Date; reviewId: string; priority: string;
     selectionId?: ISelectionId;
     /** fx (conditional formatting) bar colour for this row, if a rule is set. */
@@ -217,7 +217,7 @@ export interface ReadResult {
 
 export const ROLE_LABELS: Record<string, string> = {
     task: "Task / Project Name", startDate: "Start Date", endDate: "End Date", status: "Status", category: "Category / Team",
-    owner: "Owner / Analyst", requestor: "Requestor", plannedReview: "Planned Internal Review Date",
+    owner: "Owner / Analyst", teamManager: "Team Manager", requestor: "Requestor", plannedReview: "Planned Internal Review Date",
     reviewCompleted: "Actual Internal Review Completion", taskCompleted: "Actual Task Completion Date",
     reviewId: "Internal Review Identifier", priority: "Priority Level"
 };
@@ -384,6 +384,7 @@ export function readRows(dataView: DataView | undefined, host: IVisualHost): Rea
             status: text(val("status", i), "In Progress"),
             category: text(val("category", i), "Ungrouped"),
             owner: text(val("owner", i), "\u2014"),
+            teamManager: text(val("teamManager", i), "\u2014"),
             requestor: text(val("requestor", i), "\u2014"),
             plannedReview: toDate(val("plannedReview", i)),
             reviewCompleted: toDate(val("reviewCompleted", i)),

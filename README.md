@@ -13,14 +13,15 @@ Every text size has a minimum of 10 (the format pane rejects smaller values and 
 
 | Card | What you can set |
 |---|---|
-| Date range filter | Show/hide the filter bar, default range (All dates, Past 3 months, Past 6 months, Custom), custom start/end, zoom the timeline to the range, show the Team/Analyst/Status filters, show the "As of" date, font, colours |
+| Text sizes | **One place for every size** (min 10): row text (task, team, analyst, other columns), group row, column header, timeline axis (months, weeks, TODAY), data labels, marker labels, overdue days label, KPI label and value, filter font size, legend |
+| Date range filter | Show/hide the filter bar (Team, Team Manager, Analyst, Status, dates), default range (All dates, Past 3 months, Past 6 months, Custom), custom start/end, zoom the timeline to the range, show the Team/Analyst/Status filters, show the "As of" date, font, colours |
 | Columns | Grid width (auto = sum of column widths, or a fixed total that scales the columns), drag-to-resize on/off, truncate or word-wrap long task names, cell padding. Per column (Task, Owner, Status, Days left, Requestor, Priority, Start, Deadline): show, width in px, order, header text and alignment |
-| Layout | Row height, bar height, group row height, outer padding, minimum timeline width, bar corner radius |
+| Layout | Minimum row height, row padding (rows grow to fit bar + text + padding), bar height, group row height, outer padding, minimum timeline width, bar corner radius |
 | Grid, rows & background | Column header font/colours, row font/colours, banding, row lines, group rows (on/off, font, colours), visual and grid backgrounds, divider and outer border |
 | Status colours | One colour per status (In Progress, Testing, Overdue, Completed, Parking Lot, Terminated, other), **Bar colour (fx)** for conditional formatting, remaining-time tint and status pill opacity |
 | Milestones & markers | Deadline, planned review, review completed, task completed and overdue extension (show + colour each), marker size, marker labels and their font |
 | Timeline | Month and week label formats, axis font/colours, header background, padding, today line (show, colour, TODAY label), month/week gridlines and colours |
-| Data labels | Show, content (elapsed %, days left, duration, dates, end date, task name, status), position, colours, font |
+| Data labels | Show, auto contrast inside labels, content (elapsed %, days left, duration, dates, end date, task name, status), position, colours, font |
 | KPI cards | Show, label font, value size, colours |
 | Legend | Show, top or bottom, font, colour |
 
@@ -53,6 +54,7 @@ Date wells accept a date column (choose the plain date field, not *Date Hierarch
 
 ## Changelog
 
+- **1.1.0.0 (readability update)**: new *Text sizes* card; Arial and dark text by default; row height adapts to bar height, text size and row padding (defaults 36px rows, 22px bars, 13px row text, 11px labels); data labels placed inside the bar when they fit (auto contrast), else right of the bar, with collision detection (hidden labels stay in the tooltip); milestone labels are small pills placed only where free; every overdue task gets a dotted overdue line and an "N days overdue" pill; Team Manager well + filter (hidden when unbound); larger filter controls with a Filter font size setting.
 - **1.1.0.0**: full format pane (formatting model) for colours, fonts (min 10, default Calibri), column widths/order/visibility, layout, timeline, markers, data labels, KPI cards and legend. Drag-to-resize columns. In-visual date range filter (All / Past 3 months / Past 6 months / Custom) that is saved in the report. Removed the in-visual title and subtitle. Ported robust date parsing, date-hierarchy handling and diagnostics.
 - **1.0.1.0**: fixed the field wells so columns and DAX measures can be added (roles were `Grouping` only, with text-only type restrictions). Dates are parsed from dates, text, numbers and measures. The 7 lint errors (`innerHTML`) are gone. Added `test/` local harness.
 - **1.0.0.0**: first release.
