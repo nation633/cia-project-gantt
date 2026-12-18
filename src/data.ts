@@ -204,7 +204,13 @@ export interface TaskRow {
     selectionId?: ISelectionId;
     /** fx (conditional formatting) bar colour for this row, if a rule is set. */
     fxColor?: string;
+    kpiValues: { name: string; format?: string; value: number }[];
+    tooltipValues: { name: string; value: string }[];
+    additionalValues?: Record<string, string>;
+    slicerValues?: Record<string, string>;
 }
+
+export interface DynamicField { key: string; displayName: string; format?: string; }
 
 export interface ReadResult {
     rows: TaskRow[];
@@ -213,6 +219,8 @@ export interface ReadResult {
     notes: string[];
     bound: Set<string>;
     skipped: number;
+    additionalColumns: DynamicField[];
+    slicerFields: DynamicField[];
 }
 
 export const ROLE_LABELS: Record<string, string> = {
@@ -335,7 +343,7 @@ export function readRows(dataView: DataView | undefined, host: IVisualHost): Rea
     const bound = new Set<string>();
     const table = dataView && dataView.table;
     if (!table || !table.columns || !table.columns.length) {
-        return { rows: [], diagnostic: null, notes, bound, skipped: 0 };
+        return { rows: [], diagnostic: null, notes, bound, skipped: 0, additionalColumns: [], slicerFields: [] };
     }
     const tableRows = table.rows || [];
     const all: { [role: string]: ColumnData[] } = {};
@@ -351,13 +359,14 @@ export function readRows(dataView: DataView | undefined, host: IVisualHost): Rea
     const cols: { [role: string]: ColumnData } = {};
     Object.keys(all).forEach(role => {
         const list = all[role];
+        if (role === "kpiMeasure" || role === "tooltips" || role === "additionalColumns" || role === "slicerFields") return;
         cols[role] = list.length === 1 ? list[0] : (DATE_ROLES.indexOf(role) >= 0 ? mergeDateColumns(list, notes) : mergeTextColumns(list));
     });
     dateOrderOverride = detectDateOrder(DATE_ROLES.map(r => cols[r]));
 
     const missing = ["task", "startDate", "endDate"].filter(r => !bound.has(r)).map(r => ROLE_LABELS[r]);
     if (missing.length) {
-        return { rows: [], diagnostic: "Add " + missing.join(", ") + " to the field wells (a column or a DAX measure).", notes, bound, skipped: 0 };
+        return { rows: [], diagnostic: "Add " + missing.join(", ") + " to the field wells (a column or a DAX measure).", notes, bound, skipped: 0, additionalColumns: [], slicerFields: [] };
     }
 
     const val = (role: string, i: number): PrimitiveValue | undefined => cols[role] ? cols[role].values[i] : undefined;
@@ -367,6 +376,13 @@ export function readRows(dataView: DataView | undefined, host: IVisualHost): Rea
         }
         return v instanceof Date ? v.toLocaleDateString(dateLocale) : String(v);
     };
+    const dynamicFields = (role: "additionalColumns" | "slicerFields"): DynamicField[] => (all[role] || []).map((c, i) => ({
+        key: c.source.queryName || `${role}:${c.source.displayName || "Field"}:${i}`,
+        displayName: c.source.displayName || c.source.queryName || `${role === "additionalColumns" ? "Additional column" : "Slicer field"} ${i + 1}`,
+        format: c.source.format
+    }));
+    const additionalColumns = dynamicFields("additionalColumns");
+    const slicerFields = dynamicFields("slicerFields");
     const rows: TaskRow[] = [];
     let skipped = 0;
     for (let i = 0; i < tableRows.length; i++) {
@@ -391,6 +407,10 @@ export function readRows(dataView: DataView | undefined, host: IVisualHost): Rea
             taskCompleted: toDate(val("taskCompleted", i)),
             reviewId: text(val("reviewId", i), "Internal review"),
             priority: text(val("priority", i), ""),
+            kpiValues: (all.kpiMeasure || []).map(c => ({ name: c.source.displayName || c.source.queryName || "Measure", format: c.source.format, value: (c.values[i] === null || c.values[i] === undefined || c.values[i] === "" ? NaN : Number(c.values[i])) })).filter(m => Number.isFinite(m.value)),
+            tooltipValues: (all.tooltips || []).map(c => ({ name: c.source.displayName || c.source.queryName || "Field", value: text(c.values[i]) })).filter(f => f.value !== ""),
+            additionalValues: Object.fromEntries((all.additionalColumns || []).map((c, j) => [additionalColumns[j].key, text(c.values[i])])),
+            slicerValues: Object.fromEntries((all.slicerFields || []).map((c, j) => [slicerFields[j].key, text(c.values[i], "—")])),
             fxColor: objColor(mergeObjects(tableRows[i] ? (tableRows[i] as unknown as { objects?: unknown }).objects : undefined), "statusColors", "barOverride")
         };
         try {
@@ -423,5 +443,5 @@ export function readRows(dataView: DataView | undefined, host: IVisualHost): Rea
     } else if (skipped) {
         notes.push(`${skipped} row(s) without a readable Start or End date are hidden.`);
     }
-    return { rows, diagnostic, notes, bound, skipped };
+    return { rows, diagnostic, notes, bound, skipped, additionalColumns, slicerFields };
 }

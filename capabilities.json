@@ -78,6 +78,30 @@
       "displayName": "Priority Level",
       "kind": "GroupingOrMeasure",
       "description": "Priority Level. Optional. Column or measure."
+    },
+    {
+      "name": "kpiMeasure",
+      "displayName": "KPI measures",
+      "kind": "Measure",
+      "description": "Optional numeric measures shown as additional KPI cards. Measures are evaluated by Power BI and recalculated by report/page slicers."
+    },
+    {
+      "name": "tooltips",
+      "displayName": "Tooltips",
+      "kind": "GroupingOrMeasure",
+      "description": "Optional additional columns or measures included in task tooltips. Choose which custom fields to show in the Tooltips format card."
+    },
+    {
+      "name": "additionalColumns",
+      "displayName": "Additional Columns",
+      "kind": "GroupingOrMeasure",
+      "description": "Optional task attributes shown as additional grid columns."
+    },
+    {
+      "name": "slicerFields",
+      "displayName": "Slicer Fields",
+      "kind": "GroupingOrMeasure",
+      "description": "Optional fields shown as searchable multi-select filters."
     }
   ],
   "dataViewMappings": [
@@ -122,6 +146,18 @@
           },
           "priority": {
             "max": 1
+          },
+          "kpiMeasure": {
+            "max": 8
+          },
+          "tooltips": {
+            "max": 12
+          },
+          "additionalColumns": {
+            "max": 8
+          },
+          "slicerFields": {
+            "max": 8
           }
         }
       ],
@@ -191,6 +227,26 @@
             {
               "for": {
                 "in": "priority"
+              }
+            },
+            {
+              "for": {
+                "in": "kpiMeasure"
+              }
+            },
+            {
+              "for": {
+                "in": "tooltips"
+              }
+            },
+            {
+              "for": {
+                "in": "additionalColumns"
+              }
+            },
+            {
+              "for": {
+                "in": "slicerFields"
               }
             }
           ]
@@ -400,7 +456,7 @@
             "enumeration": [
               {
                 "value": "truncate",
-                "displayName": "Truncate with \u2026"
+                "displayName": "Truncate with …"
               },
               {
                 "value": "wrap",
@@ -716,6 +772,11 @@
                 "displayName": "Right"
               }
             ]
+          }
+        },
+        "additionalColumnConfig": {
+          "type": {
+            "text": true
           }
         }
       }
@@ -1312,7 +1373,7 @@
               },
               {
                 "value": "dates",
-                "displayName": "Start \u2013 end dates"
+                "displayName": "Start – end dates"
               },
               {
                 "value": "end",
@@ -1436,6 +1497,56 @@
               }
             }
           }
+        },
+        "showInProgress": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showTesting": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showOverdue": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showCompleted": {
+          "type": {
+            "bool": true
+          }
+        },
+        "aggregation": {
+          "type": {
+            "enumeration": [
+              {
+                "value": "auto",
+                "displayName": "Auto (constant = first, otherwise sum)"
+              },
+              {
+                "value": "sum",
+                "displayName": "Sum"
+              },
+              {
+                "value": "average",
+                "displayName": "Average"
+              },
+              {
+                "value": "minimum",
+                "displayName": "Minimum"
+              },
+              {
+                "value": "maximum",
+                "displayName": "Maximum"
+              },
+              {
+                "value": "first",
+                "displayName": "First non-blank"
+              }
+            ]
+          }
         }
       }
     },
@@ -1488,6 +1599,91 @@
           }
         }
       }
+    },
+    "tooltips": {
+      "displayName": "Tooltips",
+      "properties": {
+        "showTask": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showOwner": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showRequestor": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showStatus": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showStart": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showDeadline": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showPlannedReview": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showReviewCompleted": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showTaskCompleted": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showPriority": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showOverdue": {
+          "type": {
+            "bool": true
+          }
+        },
+        "showExtraFields": {
+          "type": {
+            "bool": true
+          }
+        },
+        "deadlineLabel": {
+          "type": {
+            "text": true
+          }
+        },
+        "plannedReviewLabel": {
+          "type": {
+            "text": true
+          }
+        }
+      }
     }
+  },
+  "tooltips": {
+    "supportedTypes": {
+      "default": true,
+      "canvas": true
+    },
+    "roles": [
+      "tooltips"
+    ],
+    "supportEnhancedTooltips": true
   }
 }

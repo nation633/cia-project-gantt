@@ -7,7 +7,7 @@
 <script src="../.tmp/drop/visual.js"></script>
 <script>
 const GUID="CIAProjectGantt9F31A7C2B6D44E2A8C5F";
-window.__errors=[]; window.__persisted=[];
+window.__errors=[]; window.__persisted=[]; window.__tooltipEnabled=false; window.__tooltipCalls=[];
 window.addEventListener("error",e=>window.__errors.push(String(e.message)));
 let visual, current=null;
 function doUpdate(){
@@ -17,6 +17,7 @@ function doUpdate(){
 }
 const host={
   locale:"en-US",
+  tooltipService:{enabled:()=>window.__tooltipEnabled,show:o=>window.__tooltipCalls.push({type:"show",items:o.dataItems,identities:o.identities}),move:o=>window.__tooltipCalls.push({type:"move",identities:o.identities}),hide:o=>window.__tooltipCalls.push({type:"hide"})},
   createSelectionManager:()=>({select:(id)=>Promise.resolve([id]),getSelectionIds:()=>[],showContextMenu:()=>Promise.resolve(),clear:()=>Promise.resolve()}),
   createSelectionIdBuilder:()=>({withTable:(t,i)=>({createSelectionId:()=>({getKey:()=>"row"+i})})}),
   persistProperties:(changes)=>{
@@ -56,6 +57,7 @@ window.inspect=function(){
     fontFamilies:[...new Set(texts.map(n=>getComputedStyle(n).fontFamily.split(",")[0].replace(/['"]/g,"").trim()))],
     barFills:[...el.querySelectorAll(".cia-body rect")].map(r=>r.getAttribute("fill")).filter(f=>f&&f.startsWith("#")),
     persisted:window.__persisted.slice(),
+    dynamicFields: visual ? { slicers: visual.slicerFields, rowValues: visual.rows.slice(0,2).map(r=>r.slicerValues), selections: Object.fromEntries(Object.entries(visual.filterSelections).map(([k,v])=>[k,[...v]])) } : null,
     errors:window.__errors.slice()
   };
 };

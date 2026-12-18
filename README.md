@@ -56,6 +56,7 @@ Date wells accept a date column (choose the plain date field, not *Date Hierarch
 
 ## Changelog
 
+- **1.4.0.0**: KPI cards now use the same local date/team/manager/requestor/analyst/status filters as the timeline. Added a multi-measure KPI field well, configurable status-count cards and measure aggregation (Auto, Sum, Average, Min, Max, First). Report/page slicers filter measure cards through the Power BI DataView. Added editable Power BI tooltips, independently configurable Deadline and IR date labels (mapped to End Date and Planned Internal Review Date respectively), optional custom Tooltips fields, and report-page tooltip support. Fixed the Windows paths in the CIA browser harness and added regression cases for KPI/tooltip behavior.
 - **1.3.1.0**: Visualizations pane name is now **CIA Project Gantt by Abenathi**.
 - **1.3.0.0**: Requestor is a grid column (width, show/hide, order, header, alignment, drag-resize) and a filter on the in-visual filter bar, combined with the date range and the other field filters. The column and filter hide when the field is unbound or empty. Default font family is Calibri again (minimum size 10, 1.2 default sizes kept).
 - **1.1.0.0 (readability update)**: new *Text sizes* card; Arial and dark text by default; row height adapts to bar height, text size and row padding (defaults 36px rows, 22px bars, 13px row text, 11px labels); data labels placed inside the bar when they fit (auto contrast), else right of the bar, with collision detection (hidden labels stay in the tooltip); milestone labels are small pills placed only where free; every overdue task gets a dotted overdue line and an "N days overdue" pill; Team Manager well + filter (hidden when unbound); larger filter controls with a Filter font size setting.
@@ -121,12 +122,20 @@ If your organisation blocks unsigned/private custom visuals, your Power BI admin
 | Actual Task Completion | `Date Completed` |
 | Review Identifier | `projectname` |
 | Priority | `Priority Level` |
+| KPI measures (optional, up to 8) | Numeric DAX measures or numeric columns to display in measure cards |
+| Tooltips (optional, up to 12) | Extra fields/measures to include in task tooltips |
 
 **Note:** From 1.0.1.0 the Start Date and End Date wells accept either date columns or DAX measures that return dates. The optional fields can be left empty.
 
+## KPI cards and tooltips (1.4.0.0)
+
+Status counts can be individually enabled or hidden in **Format → KPI cards**. Add numeric measures to the **KPI measures** field well to display them as cards. **Auto** displays the first value when it is constant for all visible tasks; otherwise it sums values. Sum, Average, Minimum, Maximum and First non-blank can be selected explicitly. The values recalculate when Power BI report/page slicers filter the DataView, and when the visual's own date/team/manager/requestor/analyst/status filters change. Use measures whose result makes sense over visible task rows; for non-additive ratios, choose Average or First non-blank.
+
+**Format → Tooltips** controls which task details are shown. Add additional fields or measures to the **Tooltips** well and toggle those fields as a group. The End Date well remains the task deadline and is shown as **Deadline** by default. Planned Internal Review Date is a separate well and is shown as **IR date**. Both tooltip labels are editable. Power BI's tooltip service supports report-page tooltips when the host and report page permit them.
+
 ## Notes / known v1 limitations
 
-- Filters inside the visual filter the visual's own task display. They do not create report-level slicer selections. Use Power BI slicers as well when you need the whole page to filter.
+- Filters inside the visual filter the visual's own task display and KPI cards. They do not create report-level slicer selections. Power BI report/page slicers filter the DataView and therefore recalculate both the task display and measure cards.
 - Clicking a task uses Power BI's selection manager for cross-highlighting where supported by the host and model.
 - Timeline zoom presets, drag-to-resize, dependency editing and user-configurable marker shapes are planned follow-on features, not included in this first source build.
 - To rebuild the visual from source, package it with the Microsoft Power BI Visuals Tools (`pbiviz package`). The prebuilt `.pbiviz` in the release can be imported directly.

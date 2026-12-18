@@ -4,6 +4,7 @@ node_modules/
 # pbiviz / webpack build caches
 .tmp/
 dist/
+test/screenshots/
 webpack.statistics.prod.html
 
 # certs used by `pbiviz start` (web access)

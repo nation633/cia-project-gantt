@@ -9,7 +9,7 @@ import powerbi from "powerbi-visuals-api";
 import { FormattingSettingsService, formattingSettings } from "powerbi-visuals-utils-formattingmodel";
 import "../style/visual.less";
 
-import { readRows, setDateLocale, toDate, TaskRow, DAY_MS } from "./data";
+import { readRows, setDateLocale, toDate, TaskRow, DynamicField, DAY_MS } from "./data";
 import { VisualSettings, COLUMN_KEYS, ColumnKey, FontSpec, FontStyle, fontSpec, MIN_FONT, DEFAULT_FONT_CSS, TEXT_DARK } from "./settings";
 
 import IVisual = powerbi.extensibility.visual.IVisual;
@@ -26,7 +26,8 @@ const NS = "http://www.w3.org/2000/svg";
 type StatusKey = "IN PROGRESS" | "TESTING" | "OVERDUE" | "COMPLETED" | "PARKING LOT" | "TERMINATED";
 type RangeMode = "all" | "past3" | "past6" | "custom";
 interface RangeState { mode: RangeMode; start: string; end: string; }
-interface Column { key: ColumnKey; header: string; width: number; align: string; }
+interface Column { key: string; header: string; width: number; align: string; configKey?: string; }
+interface AdditionalColumnOptions { header?: string; width?: number; order?: number; align?: string; }
 interface BodyRow { kind: "group" | "task"; label?: string; count?: number; row?: TaskRow; h: number; lines?: string[]; }
 
 function pad2(n: number): string { return n < 10 ? "0" + n : String(n); }
@@ -103,13 +104,21 @@ export class Visual implements IVisual {
     private fieldFilters: Record<string, string> = { category: "All", teamManager: "All", requestor: "All", owner: "All", status: "All" };
     private bound = new Set<string>();
     private rangeOverride: RangeState | null = null;
-    private widthOverride: Partial<Record<ColumnKey, number>> = {};
-    private drag: { key: ColumnKey; startX: number; startWidth: number; scale: number } | null = null;
+    private widthOverride: Record<string, number> = {};
+    private drag: { key: string; startX: number; startWidth: number; scale: number } | null = null;
+    private columnDrag: { key: string; startX: number; startY: number; active: boolean; targetKey?: string } | null = null;
     private dragFrame = 0;
     private selectedKeys = new Set<string>();
     private bodyScroll = { left: 0, top: 0 };
     private measureCtx: CanvasRenderingContext2D | null = null;
     private measureCache = new Map<string, number>();
+    private additionalColumns: DynamicField[] = [];
+    private slicerFields: DynamicField[] = [];
+    private filterSelections: Record<string, Set<string>> = {};
+    private filterSearch: Record<string, string> = {};
+    private openFilterKey: string | null = null;
+    private dynamicColumnConfig: Record<string, AdditionalColumnOptions> = {};
+    private columnOrder: string[] = [];
 
     constructor(options: VisualConstructorOptions) {
         this.host = options.host;
@@ -122,8 +131,8 @@ export class Visual implements IVisual {
             this.selectionManager.showContextMenu({}, { x: e.clientX, y: e.clientY });
             e.preventDefault();
         });
-        document.addEventListener("mousemove", (e: MouseEvent) => this.onDragMove(e));
-        document.addEventListener("mouseup", () => this.onDragEnd());
+        document.addEventListener("mousemove", (e: MouseEvent) => { this.onDragMove(e); this.onColumnDragMove(e); });
+        document.addEventListener("mouseup", (e: MouseEvent) => { this.onDragEnd(); this.onColumnDragEnd(e); });
     }
 
     public update(options: VisualUpdateOptions): void {
@@ -142,6 +151,9 @@ export class Visual implements IVisual {
             this.diagnostic = res.diagnostic;
             this.notes = res.notes;
             this.bound = res.bound || new Set<string>();
+            this.additionalColumns = res.additionalColumns || [];
+            this.slicerFields = res.slicerFields || [];
+            this.dynamicColumnConfig = this.readAdditionalColumnConfig(this.settings.columns.additionalColumnConfig.value);
             this.hasData = !!(dv && dv.table && dv.table.columns && dv.table.columns.length);
             this.render();
             if (events) events.renderingFinished(options);
@@ -161,6 +173,23 @@ export class Visual implements IVisual {
         const f = this.settings.dateFilter;
         const mode = (f.rangeMode.value && f.rangeMode.value.value as RangeMode) || "all";
         return { mode, start: (f.rangeStart.value || "").trim(), end: (f.rangeEnd.value || "").trim() };
+    }
+    private readAdditionalColumnConfig(raw: unknown): Record<string, AdditionalColumnOptions> {
+        this.columnOrder = [];
+        if (typeof raw !== "string") return {};
+        try {
+            const parsed: unknown = JSON.parse(raw);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+            const config = parsed as Record<string, unknown>;
+            this.columnOrder = Array.isArray(config.__columnOrder) ? config.__columnOrder.filter((key): key is string => typeof key === "string") : [];
+            delete config.__columnOrder;
+            return config as Record<string, AdditionalColumnOptions>;
+        } catch (_e) { return {}; }
+    }
+    private persistDynamicColumnConfig(): void {
+        const value = JSON.stringify({ ...this.dynamicColumnConfig, __columnOrder: this.columnOrder });
+        this.settings.columns.additionalColumnConfig.value = value;
+        this.host.persistProperties({ merge: [{ objectName: "columns", selector: null, properties: { additionalColumnConfig: value } }] });
     }
     private currentRange(): RangeState { return this.rangeOverride || this.persistedRange(); }
     private sameRange(a: RangeState, b: RangeState): boolean { return a.mode === b.mode && a.start === b.start && a.end === b.end; }
@@ -313,12 +342,18 @@ export class Visual implements IVisual {
             (this.fieldFilters.teamManager === "All" || r.teamManager === this.fieldFilters.teamManager) &&
             (this.fieldFilters.requestor === "All" || r.requestor === this.fieldFilters.requestor) &&
             (this.fieldFilters.owner === "All" || r.owner === this.fieldFilters.owner) &&
-            (this.fieldFilters.status === "All" || this.effectiveStatus(r) === this.fieldFilters.status));
+            (this.fieldFilters.status === "All" || this.effectiveStatus(r) === this.fieldFilters.status) &&
+            this.slicerFields.every(field => {
+                const selected = this.filterSelections["dynamic:" + field.key];
+                return !selected || selected.size === 0 || selected.has(r.slicerValues?.[field.key] || "—");
+            }));
 
         if (s.dateFilter.show.value) this.renderFilterBar(range, win);
         const legendTop = s.legend.show.value && s.legend.position.value && s.legend.position.value.value === "top";
         if (legendTop) this.renderLegend();
-        if (s.kpis.show.value) this.renderKpis(inRange);
+        // Cards use the exact same locally filtered task set as the timeline.
+        // Power BI report/page slicers are already reflected in this.rows by the host DataView.
+        if (s.kpis.show.value) this.renderKpis(visible);
         const gridHost = this.el("div", "cia-grid", root);
         if (s.legend.show.value && !legendTop) this.renderLegend();
         if (this.notes.length) {
@@ -401,17 +436,85 @@ export class Visual implements IVisual {
                 fsel.value = this.fieldFilters[key] || "All";
                 fsel.addEventListener("change", () => { this.fieldFilters[key] = fsel.value; this.render(); });
             });
+            this.slicerFields.forEach(field => this.renderMultiSlicer(bar, field, f, color, border, ctlH));
         }
         const reset = this.el("button", "cia-fb-control cia-fb-button", bar, "Reset");
         style(reset);
         reset.addEventListener("click", () => {
             this.fieldFilters = { category: "All", teamManager: "All", requestor: "All", owner: "All", status: "All" };
+            this.filterSelections = {};
+            this.filterSearch = {};
+            this.openFilterKey = null;
             this.setRange({ mode: "all", start: "", end: "" });
         });
         if (s.showAsOf.value) {
             const asOf = this.el("span", "cia-fb-asof", bar, "As of " + this.fmt(new Date()));
             asOf.style.marginLeft = "auto";
         }
+    }
+
+    private renderMultiSlicer(parent: HTMLElement, field: DynamicField, font: FontSpec, textColor: string, borderColor: string, height: number): void {
+        const key = "dynamic:" + field.key;
+        const wrap = this.el("span", "cia-fb-field cia-fb-multi", parent);
+        wrap.style.position = "relative";
+        const label = this.el("label", "cia-fb-label", wrap, field.displayName);
+        this.applyFont(label, { ...font, bold: true }, textColor);
+        const options = Array.from(new Set(this.rows.map(row => row.slicerValues?.[field.key] || "—"))).sort((a, b) => a.localeCompare(b));
+        const selected = this.filterSelections[key] || new Set<string>();
+        const trigger = this.el("button", "cia-fb-control cia-fb-multi-trigger", wrap, selected.size ? `${selected.size} selected ▾` : "All ▾");
+        trigger.type = "button";
+        trigger.setAttribute("aria-label", field.displayName + " filter");
+        trigger.setAttribute("aria-expanded", String(this.openFilterKey === key));
+        this.applyFont(trigger, font, textColor);
+        trigger.style.borderColor = borderColor;
+        trigger.style.height = height + "px";
+        trigger.addEventListener("click", () => { this.openFilterKey = this.openFilterKey === key ? null : key; this.render(); });
+        if (this.openFilterKey !== key) return;
+
+        const menu = this.el("div", "cia-fb-menu", wrap);
+        menu.setAttribute("role", "group");
+        menu.setAttribute("aria-label", field.displayName + " values");
+        const search = this.el("input", "cia-fb-control cia-fb-search", menu);
+        search.type = "search";
+        search.placeholder = "Search values";
+        search.setAttribute("aria-label", "Search " + field.displayName);
+        search.value = this.filterSearch[key] || "";
+        this.applyFont(search, font, textColor);
+        search.style.borderColor = borderColor;
+        const actions = this.el("div", "cia-fb-menu-actions", menu);
+        const action = (caption: string, callback: () => void) => {
+            const button = this.el("button", "cia-fb-menu-action", actions, caption);
+            button.type = "button";
+            button.addEventListener("click", callback);
+        };
+        action("Select All", () => { this.filterSelections[key] = new Set(options); this.render(); });
+        action("Clear Selection", () => { delete this.filterSelections[key]; this.render(); });
+        const list = this.el("div", "cia-fb-options", menu);
+        const optionElements: { item: HTMLElement; text: string }[] = [];
+        options.forEach(value => {
+            const item = this.el("label", "cia-fb-option", list);
+            const checkbox = this.el("input", undefined, item);
+            checkbox.type = "checkbox";
+            checkbox.checked = selected.has(value);
+            const caption = value === "—" ? "(Blank)" : value;
+            this.el("span", undefined, item, caption);
+            optionElements.push({ item, text: caption.toLocaleLowerCase() });
+            checkbox.addEventListener("change", () => {
+                const next = new Set(this.filterSelections[key] || []);
+                if (checkbox.checked) next.add(value); else next.delete(value);
+                if (next.size) this.filterSelections[key] = next; else delete this.filterSelections[key];
+                this.filterSearch[key] = search.value;
+                this.render();
+            });
+        });
+        search.addEventListener("input", () => {
+            this.filterSearch[key] = search.value;
+            const query = search.value.trim().toLocaleLowerCase();
+            optionElements.forEach(option => { option.item.style.display = option.text.includes(query) ? "flex" : "none"; });
+        });
+        const close = this.el("button", "cia-fb-menu-close", menu, "Close");
+        close.type = "button";
+        close.addEventListener("click", () => { this.openFilterKey = null; this.render(); });
     }
 
     private renderKpis(rows: TaskRow[]): void {
@@ -421,9 +524,13 @@ export class Visual implements IVisual {
         const box = this.el("div", "cia-kpis", this.root);
         const counts: Record<string, number> = { "IN PROGRESS": 0, "TESTING": 0, "OVERDUE": 0, "COMPLETED": 0 };
         rows.forEach(r => { const st = this.effectiveStatus(r); if (counts[st] !== undefined) counts[st]++; });
-        const cards: [string, string, string][] = [["In Progress", "IN PROGRESS", "\u25A4"], ["Testing", "TESTING", "\u2697"], ["Overdue", "OVERDUE", "\u26A0"], ["Completed", "COMPLETED", "\u2713"]];
-        cards.forEach(([label, key, glyph]) => {
-            const col = this.statusColor(key);
+        const cards: [string, string, string, boolean][] = [
+            ["In Progress", "IN PROGRESS", "\u25A4", k.showInProgress.value],
+            ["Testing", "TESTING", "\u2697", k.showTesting.value],
+            ["Overdue", "OVERDUE", "\u26A0", k.showOverdue.value],
+            ["Completed", "COMPLETED", "\u2713", k.showCompleted.value]
+        ];
+        const renderCard = (label: string, value: string, col: string, glyph: string) => {
             const card = this.el("div", "cia-kpi", box);
             card.style.background = colorOf(k.background, "#FFFFFF");
             card.style.borderColor = colorOf(k.borderColor, "#B9CCC3");
@@ -436,8 +543,35 @@ export class Visual implements IVisual {
             const body = this.el("div", undefined, card);
             const l = this.el("div", "cia-kpi-label", body, label);
             this.applyFont(l, lf, colorOf(k.labelColor, "#3B4742"));
-            const v = this.el("div", "cia-kpi-value", body, String(counts[key]));
+            const v = this.el("div", "cia-kpi-value", body, value);
             v.style.fontSize = vs + "px"; v.style.color = col; v.style.fontFamily = lf.family;
+        };
+        cards.filter(c => c[3]).forEach(([label, key, glyph]) => renderCard(label, String(counts[key]), this.statusColor(key), glyph));
+
+        const aggregation = (k.aggregation.value && k.aggregation.value.value) || "auto";
+        const metricNames = new Map<string, { display: string; color: string }>();
+        rows.forEach(r => r.kpiValues.forEach(m => {
+            if (!metricNames.has(m.name)) metricNames.set(m.name, { display: m.name, color: "#286B54" });
+        }));
+        metricNames.forEach((meta, name) => {
+            const values: number[] = [];
+            rows.forEach(r => r.kpiValues.forEach(m => { if (m.name === name && Number.isFinite(m.value)) values.push(m.value); }));
+            if (!values.length) return;
+            let result: number;
+            switch (aggregation) {
+                case "first": result = values[0]; break;
+                case "average": result = values.reduce((a, b) => a + b, 0) / values.length; break;
+                case "minimum": result = Math.min(...values); break;
+                case "maximum": result = Math.max(...values); break;
+                case "auto": result = values.every(v => v === values[0]) ? values[0] : values.reduce((a, b) => a + b, 0); break;
+                default: result = values.reduce((a, b) => a + b, 0); break;
+            }
+            const format = rows.flatMap(r => r.kpiValues).find(m => m.name === name)?.format || "";
+            const percent = format.indexOf("%") >= 0;
+            const currency = /[$€£¥]/.exec(format);
+            const decimals = (format.match(/\.([0]+)/) || [])[1]?.length;
+            const shown = (percent ? (result * 100).toLocaleString(this.locale, { maximumFractionDigits: decimals === undefined ? 1 : decimals }) + "%" : result.toLocaleString(this.locale, { maximumFractionDigits: decimals === undefined ? 2 : decimals }));
+            renderCard(meta.display, (currency ? currency[0] : "") + shown, meta.color, "#");
         });
     }
 
@@ -477,21 +611,57 @@ export class Visual implements IVisual {
     /** Visible, ordered columns with their drawn widths (fixed mode scales them to the total). */
     private columns(): { cols: Column[]; scale: number } {
         const c = this.settings.columns;
-        const list = COLUMN_KEYS.map((key, i) => ({ key, i, s: c.cols[key] }))
+        const fixed = COLUMN_KEYS.map((key, i) => ({ key, i, s: c.cols[key] }))
             .filter(x => {
                 if (!x.s.show.value) return false;
                 if (x.key === "requestor") return this.fieldHasValues("requestor", r => r.requestor);
                 return true;
             })
-            // A column moved to position N goes before the column that sits at N by default.
-            .map(x => { const o = Number(x.s.order.value) || x.i + 1; return Object.assign(x, { sortKey: o * 10 + (o !== x.i + 1 ? 0 : 5) }); })
-            .sort((a, b) => a.sortKey - b.sortKey || a.i - b.i)
+            .map(x => {
+                const order = Number(x.s.order.value) || x.i + 1;
+                return {
+                    key: x.key,
+                    sortKey: order * 10 + (order !== x.i + 1 ? 0 : 5),
+                    tie: x.i,
+                    header: x.s.header.value || "",
+                    width: Math.max(20, this.widthOverride[x.key] !== undefined ? this.widthOverride[x.key] : (Number(x.s.width.value) || 80)),
+                    align: (x.s.align.value && x.s.align.value.value as string) || "left"
+                };
+            });
+        const dynamic = this.additionalColumns.map((field, i) => {
+            const config = this.dynamicColumnConfig[field.key] || {};
+            const fallbackOrder = COLUMN_KEYS.length + i + 1;
+            const order = Number(config.order) || fallbackOrder;
+            const key = "additional:" + field.key;
+            return {
+                key,
+                configKey: field.key,
+                sortKey: order * 10,
+                tie: COLUMN_KEYS.length + i,
+                header: config.header || field.displayName,
+                width: Math.max(40, this.widthOverride[key] !== undefined ? this.widthOverride[key] : (Number(config.width) || 140)),
+                align: config.align || "left"
+            };
+        });
+        const list = [...fixed, ...dynamic]
+            .sort((a, b) => a.sortKey - b.sortKey || a.tie - b.tie)
             .map(x => ({
                 key: x.key,
-                header: x.s.header.value || "",
-                width: Math.max(20, this.widthOverride[x.key] !== undefined ? this.widthOverride[x.key] : (Number(x.s.width.value) || 80)),
-                align: (x.s.align.value && x.s.align.value.value as string) || "left"
+                configKey: "configKey" in x ? x.configKey : undefined,
+                header: x.header,
+                width: x.width,
+                align: x.align
             }));
+        if (this.columnOrder.length) {
+            const order = new Map(this.columnOrder.map((key, index) => [key, index]));
+            list.sort((a, b) => {
+                const left = order.get(a.key), right = order.get(b.key);
+                if (left === undefined && right === undefined) return 0;
+                if (left === undefined) return 1;
+                if (right === undefined) return -1;
+                return left - right;
+            });
+        }
         let scale = 1;
         if (c.widthMode.value && c.widthMode.value.value === "fixed") {
             const total = Math.max(0, Number(c.gridWidth.value) || 0);
@@ -503,7 +673,8 @@ export class Visual implements IVisual {
         return { cols: list, scale };
     }
 
-    private cellText(key: ColumnKey, r: TaskRow, status: string): string {
+    private cellText(key: string, r: TaskRow, status: string): string {
+        if (key.startsWith("additional:")) return r.additionalValues?.[key.slice("additional:".length)] || "—";
         switch (key) {
             case "task": return r.task;
             case "owner": return r.owner;
@@ -622,6 +793,13 @@ export class Visual implements IVisual {
             const anchor = c.align === "center" ? "middle" : c.align === "right" ? "end" : "start";
             const tx = c.align === "center" ? cx + c.width / 2 : c.align === "right" ? cx + c.width - cellPad : cx + cellPad;
             const t = this.svgEl("text", Object.assign({ x: tx, y: headerH / 2 + headerFont.size * 0.35, "text-anchor": anchor }, this.svgFont(headerFont, headColor)), headSvg, this.fit(c.header, c.width - 2 * cellPad, headerFont));
+            t.classList.add("cia-column-header");
+            t.setAttribute("data-column-key", c.key);
+            t.addEventListener("mousedown", (event: Event) => {
+                const mouse = event as MouseEvent;
+                if (mouse.button !== 0) return;
+                this.columnDrag = { key: c.key, startX: mouse.clientX, startY: mouse.clientY, active: false };
+            });
             this.svgEl("title", {}, t, c.header);
             cx += c.width;
             this.svgEl("line", { x1: cx, y1: 4, x2: cx, y2: headerH - 4, stroke: divider }, headSvg);
@@ -631,7 +809,7 @@ export class Visual implements IVisual {
                 this.svgEl("title", {}, handle, "Drag to resize " + (c.header || key));
                 handle.addEventListener("mousedown", (e: MouseEvent) => {
                     e.preventDefault(); e.stopPropagation();
-                    const setW = this.widthOverride[key] !== undefined ? this.widthOverride[key] : (Number(s.columns.cols[key].width.value) || 80);
+                    const setW = this.widthOverride[key] !== undefined ? this.widthOverride[key] : c.width;
                     this.drag = { key, startX: e.clientX, startWidth: setW, scale: scale || 1 };
                 });
             }
@@ -926,7 +1104,39 @@ export class Visual implements IVisual {
             }
             // Hit area + tooltip + selection.
             const hit = this.svgEl("rect", { x: 0, y, width: totalW, height: b.h, fill: "transparent", class: "cia-hit" }, rowG);
-            this.svgEl("title", {}, hit, `${r.task}\nOwner: ${r.owner}\nRequestor: ${r.requestor}\nStatus: ${status}\nStart: ${this.fmt(r.start)}\nDeadline: ${this.fmt(r.end)}\nPlanned review: ${this.fmt(r.plannedReview)}\nReview completed: ${this.fmt(r.reviewCompleted)}\nTask completed: ${this.fmt(r.taskCompleted)}\nPriority: ${r.priority}${r.teamManager && r.teamManager !== "\u2014" ? "\nTeam Manager: " + r.teamManager : ""}${od > 0 ? "\nOverdue: " + od + (od === 1 ? " day" : " days") : ""}${s.dataLabels.show.value ? "\nData label: " + lt + (labelPlaced ? "" : " (not shown, no room)") : ""}`);
+            const tt = this.settings.tooltips;
+            const tooltipLines: string[] = [];
+            const addTooltip = (label: string, value: string | undefined) => {
+                const clean = (value || "").trim();
+                if (!clean || clean === "—" || clean === "Not recorded" || clean === "Untitled task") return;
+                tooltipLines.push(label ? label + ": " + clean : clean);
+            };
+            if (tt.showTask.value) addTooltip("", r.task);
+            if (tt.showOwner.value && this.bound.has("owner")) addTooltip("Owner", r.owner);
+            if (tt.showRequestor.value && this.bound.has("requestor")) addTooltip("Requestor", r.requestor);
+            if (tt.showStatus.value && this.bound.has("status")) addTooltip("Status", status);
+            if (tt.showStart.value) addTooltip("Start", r.start ? this.fmt(r.start) : undefined);
+            if (tt.showDeadline.value) addTooltip(tt.deadlineLabel.value || "Deadline", r.end ? this.fmt(r.end) : undefined);
+            if (tt.showPlannedReview.value) addTooltip(tt.plannedReviewLabel.value || "IR date", r.plannedReview ? this.fmt(r.plannedReview) : undefined);
+            if (tt.showReviewCompleted.value) addTooltip("Review completed", r.reviewCompleted ? this.fmt(r.reviewCompleted) : undefined);
+            if (tt.showTaskCompleted.value) addTooltip("Task completed", r.taskCompleted ? this.fmt(r.taskCompleted) : undefined);
+            if (tt.showPriority.value && this.bound.has("priority")) addTooltip("Priority", r.priority);
+            if (tt.showOverdue.value && od > 0) addTooltip("Overdue", od + (od === 1 ? " day" : " days"));
+            if (tt.showExtraFields.value) r.tooltipValues.forEach(f => addTooltip(f.name, f.value));
+            if (s.dataLabels.show.value) addTooltip("Data label", lt + (labelPlaced ? "" : " (not shown, no room)"));
+            const tooltipItems: powerbi.extensibility.VisualTooltipDataItem[] = tooltipLines.map((line, i) => {
+                const split = line.indexOf(": ");
+                return split > 0 ? { displayName: line.slice(0, split), value: line.slice(split + 2) } : { displayName: i === 0 ? "Task" : "", value: line };
+            });
+            const tooltipService = this.host.tooltipService;
+            if (tooltipService && tooltipService.enabled() && tooltipItems.length) {
+                const showTooltip = (ev: MouseEvent) => tooltipService.show({ coordinates: [ev.clientX, ev.clientY], isTouchEvent: false, dataItems: tooltipItems, identities: r.selectionId ? [r.selectionId] : [] });
+                hit.addEventListener("mouseenter", showTooltip);
+                hit.addEventListener("mousemove", ev => tooltipService.move({ coordinates: [ev.clientX, ev.clientY], isTouchEvent: false, identities: r.selectionId ? [r.selectionId] : [] }));
+            } else if (tooltipLines.length) {
+                this.svgEl("title", {}, hit, tooltipLines.join("\n"));
+            }
+            if (tooltipService) hit.addEventListener("mouseleave", () => tooltipService.hide({ isTouchEvent: false, immediately: true }));
             hit.addEventListener("click", (ev: MouseEvent) => {
                 if (!r.selectionId) return;
                 this.selectionManager.select(r.selectionId, ev.ctrlKey || ev.metaKey).then((ids: ISelectionId[]) => {
@@ -965,10 +1175,50 @@ export class Visual implements IVisual {
         const w = this.widthOverride[key];
         if (w === undefined) return;
         const props: { [name: string]: powerbi.DataViewPropertyValue } = {};
-        props[key + "Width"] = w;
+        if (key.startsWith("additional:")) {
+            const configKey = key.slice("additional:".length);
+            this.dynamicColumnConfig[configKey] = { ...(this.dynamicColumnConfig[configKey] || {}), width: w };
+            props.additionalColumnConfig = JSON.stringify(this.dynamicColumnConfig);
+            this.settings.columns.additionalColumnConfig.value = JSON.stringify(this.dynamicColumnConfig);
+        } else {
+            props[key + "Width"] = w;
+            this.settings.columns.cols[key as ColumnKey].width.value = w;
+        }
         this.host.persistProperties({ merge: [{ objectName: "columns", selector: null, properties: props }] });
         // Keep the override until the persisted value arrives, so the column doesn't jump back.
-        this.settings.columns.cols[key].width.value = w;
         delete this.widthOverride[key];
+    }
+
+    private onColumnDragMove(event: MouseEvent): void {
+        const drag = this.columnDrag;
+        if (!drag) return;
+        if (!drag.active && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= 6) drag.active = true;
+        if (!drag.active) return;
+        this.root.querySelectorAll(".cia-column-drag-target").forEach(element => element.classList.remove("cia-column-drag-target"));
+        const element = document.elementFromPoint(event.clientX, event.clientY);
+        const target = element && element.closest("text.cia-column-header[data-column-key]");
+        drag.targetKey = target && this.root.contains(target) ? target.getAttribute("data-column-key") || undefined : undefined;
+        if (target && this.root.contains(target)) target.classList.add("cia-column-drag-target");
+    }
+
+    private onColumnDragEnd(event: MouseEvent): void {
+        const drag = this.columnDrag;
+        if (!drag) return;
+        this.columnDrag = null;
+        this.root.querySelectorAll(".cia-column-drag-target").forEach(element => element.classList.remove("cia-column-drag-target"));
+        if (!drag.active || !drag.targetKey || drag.key === drag.targetKey) return;
+        const columns = this.columns().cols.slice();
+        const from = columns.findIndex(column => column.key === drag.key);
+        const to = columns.findIndex(column => column.key === drag.targetKey);
+        if (from < 0 || to < 0) return;
+        const target = this.root.querySelector(`text.cia-column-header[data-column-key="${CSS.escape(drag.targetKey)}"]`);
+        const insertAfter = !!target && event.clientX >= target.getBoundingClientRect().left + target.getBoundingClientRect().width / 2;
+        const [moved] = columns.splice(from, 1);
+        let index = columns.findIndex(column => column.key === drag.targetKey);
+        if (insertAfter) index++;
+        columns.splice(Math.max(0, Math.min(columns.length, index)), 0, moved);
+        this.columnOrder = columns.map(column => column.key);
+        this.persistDynamicColumnConfig();
+        this.render();
     }
 }

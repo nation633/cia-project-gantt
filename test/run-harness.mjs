@@ -234,6 +234,73 @@ const hierRows = rows.map(x => { const s = x.values[1]; const v = x.values.filte
 r = await render(hierCols, hierRows);
 ok(r.rowCount === SPEC.length, "date hierarchy on Start is rebuilt into dates");
 
+// 11. Configurable KPI measure cards and independently named deadline / IR tooltip dates.
+const enrichedColumns = [...columns(new Set()),
+  { displayName: "Open Work", queryName: "Open Work", roles: { kpiMeasure: true }, isMeasure: true, format: "0" },
+  { displayName: "Budget", queryName: "Budget", roles: { kpiMeasure: true }, isMeasure: true, format: "$#,##0" },
+  { displayName: "Portfolio", queryName: "Portfolio", roles: { tooltips: true } }
+];
+const enrichedRows = rows.map((x, i) => ({ values: [...x.values, 14, 100 + i, "Portfolio A"] }));
+r = await render(enrichedColumns, enrichedRows);
+ok(r.kpis.includes("14") && r.kpis.includes("$1,491"), "bound KPI measures render and auto aggregate (constant first, varying sum): " + r.kpis.join("|"));
+ok(r.tooltips[0].includes("Deadline:") && r.tooltips[0].includes("IR date:") && r.tooltips[0].includes("Portfolio: Portfolio A"), "tooltip separates Deadline and IR date and includes bound Tooltips fields");
+await page.evaluate(() => { window.__tooltipEnabled = true; window.__tooltipCalls = []; });
+r = await render(enrichedColumns, enrichedRows);
+const tooltipHostCalls = await page.evaluate(() => {
+  const hit = document.querySelector(".cia-hit");
+  hit.dispatchEvent(new MouseEvent("mouseenter", { clientX: 80, clientY: 100 }));
+  hit.dispatchEvent(new MouseEvent("mousemove", { clientX: 90, clientY: 110 }));
+  hit.dispatchEvent(new MouseEvent("mouseleave"));
+  return window.__tooltipCalls;
+});
+ok(tooltipHostCalls.map(c => c.type).join("|") === "show|move|hide" && tooltipHostCalls[0].items.some(i => i.displayName === "Deadline") && tooltipHostCalls[0].identities.length === 1, "Power BI tooltip service show/move/hide carries formatted fields and row identity " + JSON.stringify(tooltipHostCalls));
+await page.evaluate(() => { window.__tooltipEnabled = false; });
+const statusFilter = await page.evaluate(() => {
+  const label = [...document.querySelectorAll(".cia-fb-field label")].find(l => l.textContent === "Status");
+  const select = label.parentElement.querySelector("select"); select.value = "COMPLETED"; select.dispatchEvent(new Event("change"));
+  return true;
+});
+await wait(100); r = await inspect();
+ok(r.rowCount === 3 && r.kpis[3] === "3", "status filter updates timeline and status-count KPI cards together");
+r = await render(enrichedColumns, enrichedRows, { tooltips: { showOwner: false, showRequestor: false, showExtraFields: false } });
+ok(!r.tooltips[0].includes("Owner:") && !r.tooltips[0].includes("Portfolio:"), "tooltip field visibility controls are applied");
+
+// 12. Dynamic grid columns and searchable multi-select slicers.
+const dynamicColumns = columns(new Set()).concat([
+  { displayName: "Request Type", queryName: "Requests.RequestType", roles: { additionalColumns: true }, type: { text: true } },
+  { displayName: "Source", queryName: "Requests.Source", roles: { additionalColumns: true }, type: { text: true } },
+  { displayName: "Region", queryName: "Requests.Region", roles: { slicerFields: true }, type: { text: true } }
+]);
+const dynamicRows = rows.map((row, i) => ({ values: [...row.values, i % 2 ? "Review" : "New", i % 2 ? "CRM" : "ERP", i % 2 ? "South" : "North"] }));
+r = await render(dynamicColumns, dynamicRows);
+ok(r.headers.some(h => h.text === "Request Type"), "Additional Columns field well adds its field to the grid");
+const dragFrom = await page.$('text.cia-column-header[data-column-key="additional:Requests.RequestType"]');
+const dragTo = await page.$('text.cia-column-header[data-column-key="additional:Requests.Source"]');
+const fromBox = await dragFrom.boundingBox(), toBox = await dragTo.boundingBox();
+await page.mouse.move(fromBox.x + fromBox.width / 2, fromBox.y + fromBox.height / 2);
+await page.mouse.down();
+await page.mouse.move(toBox.x + toBox.width - 2, toBox.y + toBox.height / 2, { steps: 5 });
+await page.mouse.up();
+r = await inspect();
+ok(r.headers.findIndex(h => h.text === "Source") < r.headers.findIndex(h => h.text === "Request Type"), "additional columns can be reordered by dragging");
+ok(r.persisted.some(change => JSON.stringify(change).includes("__columnOrder")), "dragged column order persists to the report");
+ok(await page.$('.cia-fb-multi-trigger[aria-label="Region filter"]') !== null, "Slicer Fields role creates a multi-select filter");
+await page.click('.cia-fb-multi-trigger[aria-label="Region filter"]');
+ok(await page.$(".cia-fb-search") !== null, "dynamic slicer menu includes value search");
+await page.evaluate(() => {
+  const option = [...document.querySelectorAll(".cia-fb-option")].find(el => el.textContent.trim() === "South");
+  const checkbox = option.querySelector("input"); checkbox.checked = true; checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+});
+r = await inspect();
+const dynamicFilterState = await page.evaluate(() => ({ trigger: document.querySelector('.cia-fb-multi-trigger[aria-label="Region filter"]')?.textContent, options: [...document.querySelectorAll(".cia-fb-option")].map(el => [el.textContent.trim(), el.querySelector("input").checked]) }));
+ok(r.rowCount === SPEC.filter((_, i) => i % 2 === 1).length, `multi-select slicer filters task rows (got ${r.rowCount}, ${JSON.stringify(dynamicFilterState)}, ${JSON.stringify(r.dynamicFields)})`);
+
+// 13. Empty tooltip configuration never creates an empty browser tooltip.
+const noTooltipFields = { tooltips: { showTask: false, showOwner: false, showRequestor: false, showStatus: false, showStart: false, showDeadline: false, showPlannedReview: false, showReviewCompleted: false, showTaskCompleted: false, showPriority: false, showOverdue: false, showExtraFields: false }, dataLabels: { show: false } };
+r = await render(columns(new Set()), rows, noTooltipFields);
+const emptyTipTitles = await page.evaluate(() => [...document.querySelectorAll("rect.cia-hit")].filter(hit => hit.querySelector("title")).length);
+ok(emptyTipTitles === 0, "no tooltip is rendered when no tooltip fields have content enabled");
+
 ok(pageErrors.length === 0 && r.errors.length === 0, "no console/page errors " + JSON.stringify(pageErrors));
 await browser.close();
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASSED");

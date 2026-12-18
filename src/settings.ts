@@ -31,8 +31,8 @@ function toggle(name: string, displayName: string, value: boolean, description?:
 function color(name: string, displayName: string, value: string, description?: string): formattingSettings.ColorPicker {
     return new formattingSettings.ColorPicker({ name, displayName, value: { value }, description });
 }
-function text(name: string, displayName: string, value: string, placeholder = ""): formattingSettings.TextInput {
-    return new formattingSettings.TextInput({ name, displayName, value, placeholder });
+function text(name: string, displayName: string, value: string, placeholder = "", description?: string): formattingSettings.TextInput {
+    return new formattingSettings.TextInput({ name, displayName, value, placeholder, description });
 }
 function dropdown(name: string, displayName: string, items: powerbi.IEnumMember[], index = 0, description?: string): formattingSettings.ItemDropdown {
     return new formattingSettings.ItemDropdown({ name, displayName, items, value: items[index], description });
@@ -95,6 +95,12 @@ const LABEL_POSITIONS: powerbi.IEnumMember[] = [
 const LEGEND_POSITIONS: powerbi.IEnumMember[] = [
     { value: "bottom", displayName: "Bottom" },
     { value: "top", displayName: "Top" }
+];
+const KPI_AGGREGATIONS: powerbi.IEnumMember[] = [
+    { value: "auto", displayName: "Auto (constant = first, otherwise sum)" },
+    { value: "sum", displayName: "Sum" }, { value: "average", displayName: "Average" },
+    { value: "minimum", displayName: "Minimum" }, { value: "maximum", displayName: "Maximum" },
+    { value: "first", displayName: "First non-blank" }
 ];
 export const ALIGN_ITEMS: powerbi.IEnumMember[] = [
     { value: "left", displayName: "Left" },
@@ -161,11 +167,13 @@ class ColumnsCard extends CompositeCard {
     allowResize = toggle("allowResize", "Drag column borders to resize", true, "Drag the header borders on the visual; the width is saved to the report.");
     taskOverflow = dropdown("taskOverflow", "Long task names", OVERFLOW_ITEMS, 0);
     cellPadding = num("cellPadding", "Cell padding (px)", 8, 0, 30);
+    additionalColumnConfig = text("additionalColumnConfig", "Additional column layout (JSON)", "{}", "{}", "Optional JSON by field key: {\"table.column\":{\"header\":\"Label\",\"width\":140,\"order\":8}}. Columns can also be resized in the visual.");
     cols: Record<ColumnKey, ColumnSlices> = COLUMN_KEYS.reduce((acc, k, i) => { acc[k] = columnSlices(k, i); return acc; }, {} as Record<ColumnKey, ColumnSlices>);
     name = "columns";
     displayName = "Columns";
     groups: Group[] = [
         new Group({ name: "columnsLayout", displayName: "Grid layout", slices: [this.widthMode, this.gridWidth, this.allowResize, this.taskOverflow, this.cellPadding] }),
+        new Group({ name: "additionalColumns", displayName: "Additional columns", slices: [this.additionalColumnConfig] }),
         ...COLUMN_KEYS.map(k => new Group({ name: k + "Column", displayName: COLUMN_GROUP_NAMES[k], slices: [this.cols[k].show, this.cols[k].width, this.cols[k].order, this.cols[k].header, this.cols[k].align] }))
     ];
 }
@@ -326,9 +334,35 @@ class KpiCard extends SimpleCard {
     labelColor = color("labelColor", "Label colour", "#3B4742");
     background = color("background", "Card background", "#FFFFFF");
     borderColor = color("borderColor", "Card border", "#DCE7E2");
+    showInProgress = toggle("showInProgress", "Show In Progress count", true);
+    showTesting = toggle("showTesting", "Show Testing count", true);
+    showOverdue = toggle("showOverdue", "Show Overdue count", true);
+    showCompleted = toggle("showCompleted", "Show Completed count", true);
+    aggregation = dropdown("aggregation", "Measure aggregation after visual filters", KPI_AGGREGATIONS, 0, "Use the task rows remaining after the date, team, analyst, requestor and status filters. Report slicers are applied by Power BI before rows arrive.");
     name = "kpis";
     displayName = "KPI cards";
-    slices: Slice[] = [...this.labelFont.slices, this.labelColor, this.background, this.borderColor];
+    slices: Slice[] = [...this.labelFont.slices, this.labelColor, this.background, this.borderColor, this.showInProgress, this.showTesting, this.showOverdue, this.showCompleted, this.aggregation];
+}
+
+/* ---------------- Tooltips ---------------- */
+class TooltipsCard extends SimpleCard {
+    showTask = toggle("showTask", "Task", true);
+    showOwner = toggle("showOwner", "Owner", true);
+    showRequestor = toggle("showRequestor", "Requestor", true);
+    showStatus = toggle("showStatus", "Status", true);
+    showStart = toggle("showStart", "Start date", true);
+    showDeadline = toggle("showDeadline", "Deadline date", true);
+    deadlineLabel = text("deadlineLabel", "Deadline date label", "Deadline", "Deadline");
+    showPlannedReview = toggle("showPlannedReview", "Planned review date", true);
+    plannedReviewLabel = text("plannedReviewLabel", "Planned review date label", "IR date", "IR date");
+    showReviewCompleted = toggle("showReviewCompleted", "Review completed date", true);
+    showTaskCompleted = toggle("showTaskCompleted", "Task completed date", true);
+    showPriority = toggle("showPriority", "Priority", true);
+    showOverdue = toggle("showOverdue", "Overdue days", true);
+    showExtraFields = toggle("showExtraFields", "Bound Tooltips fields", true);
+    name = "tooltips";
+    displayName = "Tooltips";
+    slices: Slice[] = [this.showTask, this.showOwner, this.showRequestor, this.showStatus, this.showStart, this.showDeadline, this.deadlineLabel, this.showPlannedReview, this.plannedReviewLabel, this.showReviewCompleted, this.showTaskCompleted, this.showPriority, this.showOverdue, this.showExtraFields];
 }
 
 /* ---------------- Legend ---------------- */
@@ -354,8 +388,9 @@ export class VisualSettings extends formattingSettings.Model {
     timeline = new TimelineCard();
     dataLabels = new DataLabelsCard();
     kpis = new KpiCard();
+    tooltips = new TooltipsCard();
     legend = new LegendCard();
-    cards = [this.textSizes, this.dateFilter, this.columns, this.layout, this.grid, this.statusColors, this.markers, this.timeline, this.dataLabels, this.kpis, this.legend];
+    cards = [this.textSizes, this.dateFilter, this.columns, this.layout, this.grid, this.statusColors, this.markers, this.timeline, this.dataLabels, this.kpis, this.tooltips, this.legend];
 }
 
 /** Resolved font: family (default Calibri) and the size from the "Text sizes" card, clamped to the minimum of 10. */
